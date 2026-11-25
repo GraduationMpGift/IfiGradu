@@ -1,0 +1,155 @@
+// From latitude/longitude to local metres, and cut to the area's box.
+// x runs east, z runs south (so north is -z), y is up. The origin is the middle of the box.
+import { CONFIG } from './config.js';
+import { hash01 } from './random.js';
+
+const R = 6378137, K = (Math.PI / 180) * R;
+
+export function projection(box) {
+  const lat0 = (box.north + box.south) / 2, lon0 = (box.east + box.west) / 2, c = Math.cos((lat0 * Math.PI) / 180);
+  const toXZ = (p) => [(p.lon - lon0) * c * K, (lat0 - p.lat) * K];
+  const [x0, z0] = toXZ({ lat: box.north, lon: box.west }), [x1, z1] = toXZ({ lat: box.south, lon: box.east });
+  return { toXZ, bounds: { x0, z0, x1, z1, w: x1 - x0, d: z1 - z0 } };
+}
+
+// ---- small geometry helpers ----
+export function signedArea(pts) {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) { const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length]; a += x1 * z2 - x2 * z1; }
+  return a / 2;
+}
+export function pointInPolygon(x, z, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, zi] = pts[i], [xj, zj] = pts[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+  }
+  return inside;
+}
+export function distToSegment(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+  return Math.hypot(x - ax - dx * t, z - az - dz * t);
+}
+// Corners going round with positive signed area (then the outside of edge a->b is at (dz, -dx)),
+// without the repeated last corner and without corners closer than 5 cm.
+export function cleanRing(pts) {
+  let p = pts.slice();
+  if (p.length > 1 && Math.hypot(p[0][0] - p[p.length - 1][0], p[0][1] - p[p.length - 1][1]) < 1e-6) p.pop();
+  p = p.filter((q, i) => { const n = p[(i + 1) % p.length]; return Math.hypot(q[0] - n[0], q[1] - n[1]) > 0.05; });
+  if (signedArea(p) < 0) p.reverse();
+  return p;
+}
+
+// Polygon cut to a rectangle (Sutherland-Hodgman).
+function clipPolygon(pts, { x0, z0, x1, z1 }) {
+  let out = pts;
+  const edges = [
+    [(p) => p[0] >= x0, (a, b) => { const t = (x0 - a[0]) / (b[0] - a[0]); return [x0, a[1] + (b[1] - a[1]) * t]; }],
+    [(p) => p[0] <= x1, (a, b) => { const t = (x1 - a[0]) / (b[0] - a[0]); return [x1, a[1] + (b[1] - a[1]) * t]; }],
+    [(p) => p[1] >= z0, (a, b) => { const t = (z0 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z0]; }],
+    [(p) => p[1] <= z1, (a, b) => { const t = (z1 - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z1]; }]
+  ];
+  for (const [inside, cut] of edges) {
+    const input = out; out = [];
+    if (!input.length) break;
+    for (let i = 0; i < input.length; i++) {
+      const cur = input[i], prev = input[(i + input.length - 1) % input.length];
+      if (inside(cur)) { if (!inside(prev)) out.push(cut(prev, cur)); out.push(cur); }
+      else if (inside(prev)) out.push(cut(prev, cur));
+    }
+  }
+  return out;
+}
+
+// Polyline cut to a rectangle: the pieces inside.
+function clipLine(path, { x0, z0, x1, z1 }) {
+  const pieces = []; let cur = [];
+  for (let i = 0; i < path.length - 1; i++) {
+    const [ax, az] = path[i], [bx, bz] = path[i + 1], dx = bx - ax, dz = bz - az;
+    let t0 = 0, t1 = 1, ok = true;
+    for (const [p, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dz, az - z0], [dz, z1 - az]]) {
+      if (p === 0) { if (q < 0) ok = false; continue; }
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+    }
+    if (!ok || t0 > t1) { if (cur.length > 1) pieces.push(cur); cur = []; continue; }
+    if (!cur.length) cur.push([ax + dx * t0, az + dz * t0]);
+    cur.push([ax + dx * t1, az + dz * t1]);
+    if (t1 < 1) { pieces.push(cur); cur = []; }
+  }
+  if (cur.length > 1) pieces.push(cur);
+  return pieces;
+}
+
+function buildingHeight(b) {
+  const t = b.tags;
+  const h = parseFloat(String(t.height ?? '').replace(',', '.'));
+  if (h > 0) return { h, levels: Math.max(1, Math.round(h / CONFIG.storey)) };
+  const levels = parseFloat(t['building:levels']);
+  if (levels > 0) return { h: levels * CONFIG.storey, levels: Math.round(levels) };
+  const [lo, hi] = CONFIG.randomHeight;
+  const rh = lo + hash01(b.id, 7) * (hi - lo);
+  return { h: rh, levels: Math.max(1, Math.round(rh / CONFIG.storey)) };
+}
+
+export function projectFeatures(f, box) {
+  const { toXZ, bounds } = projection(box);
+  const B = bounds;
+  const inBox = (x, z) => x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1;
+  const poly = (ring) => cleanRing(ring.map(toXZ));
+  const world = { bounds, buildings: [], roads: [], junctions: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [] };
+
+  // buildings: whole, kept when their middle is inside the box
+  for (const b of f.buildings) {
+    const pts = poly(b.ring);
+    if (pts.length < 3) continue;
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+    if (!inBox(cx, cz)) continue;
+    world.buildings.push({ id: b.id, pts, ...buildingHeight(b), tags: b.tags });
+  }
+
+  // junctions: nodes where three or more car-road arms meet (found before cutting, from shared node ids)
+  const W = CONFIG.roads.width;
+  const arms = new Map();
+  for (const r of f.roads) {
+    if (!r.car || !r.nodes.length || r.nodes.length !== r.line.length) continue;
+    const pts = r.line.map(toXZ), n = pts.length;
+    const closed = r.nodes[0] === r.nodes[n - 1];
+    for (let i = 0; i < n; i++) {
+      if (closed && i === n - 1) continue;
+      const id = r.nodes[i];
+      if (!arms.has(id)) arms.set(id, { x: pts[i][0], z: pts[i][1], arms: [] });
+      const add = (j) => {
+        const dx = pts[j][0] - pts[i][0], dz = pts[j][1] - pts[i][1], len = Math.hypot(dx, dz);
+        if (len > 0.01) arms.get(id).arms.push({ dx: dx / len, dz: dz / len, width: W[r.kind] ?? 6, kind: r.kind, way: r.id });
+      };
+      if (i > 0 || closed) add(i > 0 ? i - 1 : n - 2);
+      if (i < n - 1) add(i + 1);
+    }
+  }
+  for (const j of arms.values()) if (j.arms.length >= 3 && inBox(j.x, j.z)) world.junctions.push(j);
+
+  // roads: cut to the box
+  for (const r of f.roads) {
+    const pts = r.line.map(toXZ);
+    for (const piece of clipLine(pts, B)) {
+      world.roads.push({ id: r.id, kind: r.kind, car: r.car, width: W[r.kind] ?? (r.car ? 6 : 2), pts: piece, tags: r.tags,
+        sidewalk: r.car && r.kind !== 'service' && r.tags.sidewalk !== 'no' });
+    }
+  }
+
+  const areas = (list, key) => {
+    for (const a of list) {
+      const pts = clipPolygon(poly(a.ring), B);
+      if (pts.length >= 3 && Math.abs(signedArea(pts)) > 1) world[key].push(key === 'green' ? { kind: a.kind, id: a.id, pts } : pts);
+    }
+  };
+  areas(f.water.map((w) => ({ ring: w.ring })), 'water');
+  areas(f.green, 'green');
+  areas(f.parking.map((p) => ({ ring: p.ring })), 'parking');
+  areas(f.residential.map((p) => ({ ring: p.ring })), 'residential');
+  for (const w of f.waterways) for (const piece of clipLine(w.line.map(toXZ), B)) world.waterways.push({ pts: piece, kind: w.kind });
+  for (const t of f.trees) { const [x, z] = toXZ(t); if (inBox(x, z)) world.trees.push([x, z]); }
+  return world;
+}

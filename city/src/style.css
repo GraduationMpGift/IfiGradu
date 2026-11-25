@@ -1,0 +1,34 @@
+:root { --ink: #e8ecf5; --panel: rgba(13, 20, 48, 0.82); --edge: #3e5689; --on: #f5c66b; }
+body[data-mood="day"] { --ink: #1e2433; --panel: rgba(244, 245, 247, 0.85); --edge: #8792a6; --on: #b8553a; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #070a17; touch-action: none; user-select: none; -webkit-user-select: none; }
+body { font: 14px/1.3 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--ink); }
+
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; cursor: grab; }
+#scene:active { cursor: grabbing; }
+
+#ui {
+  position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end;
+  gap: 8px; padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  pointer-events: none; flex-wrap: wrap;
+}
+.group { display: flex; gap: 6px; pointer-events: auto; flex-wrap: wrap; }
+button {
+  min-width: 44px; height: 44px; padding: 0 12px; border: 2px solid var(--edge); border-radius: 0;
+  background: var(--panel); color: var(--ink); font: inherit; font-size: 18px; cursor: pointer;
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+#areas button { font-size: 14px; }
+button.on { border-color: var(--on); color: var(--on); }
+button:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.45); }
+body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
+
+#status {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 16px;
+  background: var(--panel); border: 2px solid var(--edge); max-width: calc(100% - 32px); text-align: center;
+}
+#info { position: fixed; top: 8px; left: 12px; right: 12px; font-size: 11px; opacity: 0.7; pointer-events: none; }
+#credit { position: fixed; top: 8px; right: 12px; font-size: 11px; opacity: 0.75; }
+#credit a { color: inherit; }
+@media (max-width: 520px) { #info { top: 26px; } }

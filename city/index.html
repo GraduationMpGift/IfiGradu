@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="el">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#070a17">
+  <title>Kastoria</title>
+</head>
+<body data-mood="night">
+  <canvas id="scene"></canvas>
+
+  <div id="ui">
+    <div class="group" id="areas">
+      <button data-area="city">Κέντρο</button>
+      <button data-area="university">Πανεπιστήμιο</button>
+      <button id="live" hidden title="Live Overpass (dev)">⟳ OSM</button>
+    </div>
+    <div class="group" id="tools">
+      <button id="left" aria-label="turn left (Q)">⟲</button>
+      <button id="right" aria-label="turn right (E)">⟳</button>
+      <button id="out" aria-label="zoom out (-)">−</button>
+      <button id="in" aria-label="zoom in (+)">+</button>
+      <button id="mood" aria-label="day or night (N)"><span class="night">☾</span><span class="day">☀</span></button>
+      <button id="dither" aria-label="dithering (D)">▦</button>
+    </div>
+  </div>
+
+  <div id="status" hidden></div>
+  <div id="info"></div>
+  <div id="credit">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

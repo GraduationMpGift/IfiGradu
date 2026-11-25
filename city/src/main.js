@@ -1,0 +1,164 @@
+// Boot, the area being shown, day and night, and the main loop.
+import * as THREE from 'three';
+import './style.css';
+import { CONFIG } from './config.js';
+import { AREAS } from './areas.js';
+import { loadArea, fetchOverpass, readDroppedFile, toFeatures } from './osm.js';
+import { projectFeatures } from './project.js';
+import { buildGround } from './ground.js';
+import { buildRoads } from './roads.js';
+import { buildBuildings } from './buildings.js';
+import { buildProps } from './props.js';
+import { createCamera } from './camera.js';
+import { createPixelPass } from './pixelPass.js';
+
+const params = new URLSearchParams(location.search);
+const canvas = document.getElementById('scene');
+const status = document.getElementById('status');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(1);                           // sizes below are in real screen pixels already
+renderer.info.autoReset = false;                     // count whole frames (scene + pixel pass), reset in the loop
+
+const scene = new THREE.Scene();
+const ambient = new THREE.AmbientLight();
+const sun = new THREE.DirectionalLight();
+scene.add(ambient, sun, sun.target);
+
+const rig = createCamera(canvas);
+const zoomed = () => { const z = CONFIG.camera.zooms; parts?.props.setZoom(Math.log(rig.pixelsPerMetre / z[0]) / Math.log(z[z.length - 1] / z[0])); };
+rig.onZoom(zoomed);
+const pass = createPixelPass(renderer);
+let moodName = params.get('mood') === 'day' ? 'day' : 'night';
+let pixel = params.get('pixel') !== '0';
+let areaId = AREAS[params.get('area')] ? params.get('area') : 'city';
+let parts = null;
+
+const say = (text) => { status.textContent = text; status.hidden = !text; };
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = Math.round(window.innerWidth * dpr), H = Math.round(window.innerHeight * dpr);
+  renderer.setSize(W, H, false);
+  const low = pass.resize(W, H);
+  rig.setLowRes(low.w, low.h);
+}
+window.addEventListener('resize', resize);
+resize();
+
+function applyMood() {
+  const m = CONFIG.moods[moodName];
+  scene.background = new THREE.Color(m.background);
+  ambient.color.set(m.ambient[0]); ambient.intensity = m.ambient[1];
+  sun.color.set(m.sun[0]); sun.intensity = m.sun[1];
+  sun.position.set(...m.sunDir).multiplyScalar(100);
+  pass.setMood(m);
+  if (parts) for (const p of Object.values(parts)) p.setMood?.(m);
+  document.body.dataset.mood = moodName;
+}
+
+function dispose(root) {
+  root.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [].concat(o.material ?? [])) { m.map?.dispose(); m.dispose(); }
+  });
+  root.removeFromParent();
+}
+
+// Build one area from Overpass-style data and a box of latitude/longitude.
+function show(data, box) {
+  const t0 = performance.now();
+  if (parts) dispose(parts.root);
+  const world = projectFeatures(toFeatures(data), box);
+  const mood = CONFIG.moods[moodName];
+  const root = new THREE.Group();
+  const ground = buildGround(world, mood);
+  const roads = buildRoads(world);
+  const buildings = buildBuildings(world, mood);
+  const props = buildProps(world, roads, buildings.roofSpots, mood);
+  root.add(ground.group, roads.group, buildings.group, props.group);
+  scene.add(root);
+  parts = { root, ground, buildings, props };
+  zoomed();
+  rig.setBounds(world.bounds);
+  applyMood();
+  const info = `${world.buildings.length} buildings, ${world.roads.length} street pieces, ${props.counts.trees} trees, ` +
+    `${props.counts.lamps} lamps, ${props.counts.cars} cars, ${props.counts.people} people (${Math.round(performance.now() - t0)} ms)`;
+  console.log(info);
+  if (import.meta.env.DEV) {
+    document.getElementById('info').textContent = info;
+    // after a frame has been drawn, add what it cost
+    setTimeout(() => {
+      const r = renderer.info.render;
+      const text = `${info} · ${r.calls} draw calls, ${(r.triangles / 1000).toFixed(0)}k triangles`;
+      document.getElementById('info').textContent = text;
+      console.log(text);
+    }, 500);
+  }
+  say('');
+}
+
+async function showArea(id) {
+  areaId = id;
+  for (const b of document.querySelectorAll('[data-area]')) b.classList.toggle('on', b.dataset.area === id);
+  say('Φόρτωση…');
+  try { show(await loadArea(id), AREAS[id].box); }
+  catch (e) { console.error(e); say('Δεν φορτώθηκε ο χάρτης: ' + e.message); }
+}
+
+// The box of a dropped file: its own area if it has one, else the extent of its points.
+function boxOf(data) {
+  if (data.area?.box) return data.area.box;
+  let south = 90, north = -90, west = 180, east = -180;
+  const see = (p) => { if (!p) return; south = Math.min(south, p.lat); north = Math.max(north, p.lat); west = Math.min(west, p.lon); east = Math.max(east, p.lon); };
+  for (const e of data.elements ?? []) { if (e.type === 'node') see(e); for (const p of e.geometry ?? []) see(p); for (const m of e.members ?? []) for (const p of m.geometry ?? []) see(p); }
+  return { south, north, west, east };
+}
+
+// ---- controls ----
+const ui = document.getElementById('ui');
+ui.addEventListener('click', async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.area) showArea(b.dataset.area);
+  else if (b.id === 'left') rig.turn(-1);
+  else if (b.id === 'right') rig.turn(1);
+  else if (b.id === 'in') rig.zoom(1);
+  else if (b.id === 'out') rig.zoom(-1);
+  else if (b.id === 'mood') { moodName = moodName === 'night' ? 'day' : 'night'; applyMood(); }
+  else if (b.id === 'dither') b.classList.toggle('on', pass.toggleDither());
+  else if (b.id === 'live') {
+    say('Overpass…');
+    try { show(await fetchOverpass(AREAS[areaId].box), AREAS[areaId].box); } catch (err) { say('Overpass: ' + err.message); }
+  }
+});
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'n') { moodName = moodName === 'night' ? 'day' : 'night'; applyMood(); }
+  else if (k === 'd') document.getElementById('dither').classList.toggle('on', pass.toggleDither());
+  else if (k === 'p') pixel = !pixel;
+});
+if (import.meta.env.DEV) {
+  document.getElementById('live').hidden = false;
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    try { const data = await readDroppedFile(file); show(data, boxOf(data)); } catch (err) { say('Αρχείο: ' + err.message); }
+  });
+}
+document.getElementById('dither').classList.toggle('on', CONFIG.pixel.dither);
+
+// ---- loop ----
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  renderer.info.reset();
+  const dt = Math.min(clock.getDelta(), 0.1), t = clock.elapsedTime;
+  if (parts) { parts.ground.update(t); parts.props.update(dt); }
+  rig.update(dt);
+  if (pixel) pass.render(scene, rig.camera);
+  else { renderer.setRenderTarget(null); renderer.render(scene, rig.camera); }
+});
+
+applyMood();
+showArea(areaId);
