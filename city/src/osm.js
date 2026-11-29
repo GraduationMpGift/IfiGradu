@@ -5,6 +5,7 @@
 //   readDroppedFile(f)  an .osm (XML), Overpass .json or .geojson file dropped onto the page
 import { CONFIG } from './config.js';
 import { overpassQuery, wanted } from './areas.js';
+import { FIXES } from './fixes.js';
 
 export async function loadArea(id) {
   const res = await fetch(`${import.meta.env.BASE_URL}data/${id}.json`);
@@ -116,10 +117,12 @@ export const roadKind = (h) => (h ?? '').replace(/_link$/, '');
 export const isCarRoad = (h) => CAR.has(roadKind(h));
 
 export function toFeatures(data) {
-  const f = { buildings: [], roads: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [] };
+  const f = { buildings: [], roads: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [] };
   for (const e of data.elements ?? []) {
     const t = e.tags ?? {};
-    if (!wanted(t)) continue;
+    if (!wanted(t) || FIXES.remove.has(e.id)) continue;
+    // an open-air theatre is mapped as a building, but it is tiers of seats round a stage
+    if (t['theatre:type'] === 'amphi' && e.type === 'way') { f.theatres.push({ id: e.id, ring: e.geometry.filter(Boolean), tags: t }); continue; }
     if (e.type === 'node') {
       if (t.natural === 'tree') f.trees.push({ id: e.id, lat: e.lat, lon: e.lon });
       continue;
@@ -130,13 +133,18 @@ export function toFeatures(data) {
       for (const g of shapes) if (closed(g) || e.type === 'relation') f.buildings.push({ id: e.id, ring: g, tags: t });
     } else if (t.highway && e.type === 'way') {
       if (t.area === 'yes') continue;
-      f.roads.push({ id: e.id, kind: roadKind(t.highway), car: isCarRoad(t.highway), nodes: e.nodes ?? [], line: shapes[0], tags: t });
+      f.roads.push({ id: e.id, kind: roadKind(t.highway), car: isCarRoad(t.highway), nodes: e.nodes ?? [], line: shapes[0], tags: t,
+        aisle: t.service === 'parking_aisle' });
     } else if (t.natural === 'water' || t.natural === 'coastline') {
       for (const g of shapes) if (g.length > 2) f.water.push({ id: e.id, ring: g });
     } else if (t.waterway && e.type === 'way') {
       f.waterways.push({ id: e.id, line: shapes[0], kind: t.waterway });
-    } else if (t.leisure === 'park' || t.leisure === 'garden' || t.landuse === 'grass' || t.landuse === 'forest') {
-      for (const g of shapes) if (g.length > 3) f.green.push({ id: e.id, ring: g, kind: t.landuse === 'forest' ? 'forest' : t.leisure ?? 'grass' });
+    } else if (t.leisure === 'park' || t.leisure === 'garden' || ['grass', 'forest', 'meadow', 'farmland', 'orchard', 'vineyard'].includes(t.landuse) || ['wood', 'scrub', 'heath', 'grassland'].includes(t.natural)) {
+      const kind = t.landuse === 'forest' || t.natural === 'wood' ? 'forest'
+        : t.natural === 'scrub' || t.natural === 'heath' ? 'scrub'
+        : ['farmland', 'orchard', 'vineyard'].includes(t.landuse) ? 'farm'
+        : t.leisure === 'park' || t.leisure === 'garden' ? t.leisure : 'grass';
+      for (const g of shapes) if (g.length > 3) f.green.push({ id: e.id, ring: g, kind });
     } else if (t.leisure === 'pitch') {
       for (const g of shapes) if (g.length > 3) f.green.push({ id: e.id, ring: g, kind: 'pitch' });
     } else if (t.amenity === 'parking') {

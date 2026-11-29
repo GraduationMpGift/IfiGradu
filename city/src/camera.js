@@ -3,14 +3,14 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
-const DIST = 1200;
 
 export function createCamera(canvas) {
   const C = CONFIG.camera;
+  const DIST = C.distance;
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, DIST * 2.2);
   const pitch = THREE.MathUtils.degToRad(C.pitch);
   const target = new THREE.Vector3();
-  let yaw = C.yaw, yawShown = C.yaw, zoomIndex = C.startZoom, low = { w: 320, h: 240 };
+  let yaw = C.yaw, yawShown = C.yaw, zoomIndex = 0, low = { w: 320, h: 240 };
   let bounds = null, onChange = () => {};
 
   const ppm = () => C.zooms[zoomIndex];
@@ -85,9 +85,21 @@ export function createCamera(canvas) {
     camera,
     zoom, turn,
     setLowRes(w, h) { low = { w, h }; frame(); },
-    setBounds(b) { bounds = b; target.set((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2); },
+    // Look at the middle of the map, from the closest zoom that still shows all of it.
+    setBounds(b) {
+      bounds = b;
+      target.set((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2);
+      const across = (b.w + b.d) * Math.SQRT1_2;               // the map's width on screen, seen corner-on
+      const tall = across * Math.sin(pitch);
+      zoomIndex = 0;
+      for (let i = C.zooms.length - 1; i >= 0; i--) if (across * C.zooms[i] <= low.w && tall * C.zooms[i] <= low.h) { zoomIndex = i; break; }
+      frame(); onChange();
+    },
     onZoom(f) { onChange = f; },
     get pixelsPerMetre() { return ppm(); },
+    // jump to a point of the map (metres) and a zoom step
+    lookAt(x, z) { target.set(x, 0, z); clampTarget(); },
+    zoomTo(i) { zoomIndex = Math.max(0, Math.min(C.zooms.length - 1, i)); frame(); onChange(); },
     update(dt) {
       const k = Math.min(1, dt / CONFIG.camera.turnTime * 4);
       yawShown += (yaw - yawShown) * (Math.abs(yaw - yawShown) < 0.05 ? 1 : k);

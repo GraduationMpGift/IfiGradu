@@ -2,6 +2,7 @@
 // x runs east, z runs south (so north is -z), y is up. The origin is the middle of the box.
 import { CONFIG } from './config.js';
 import { hash01 } from './random.js';
+import { FIXES } from './fixes.js';
 
 const R = 6378137, K = (Math.PI / 180) * R;
 
@@ -84,10 +85,14 @@ function clipLine(path, { x0, z0, x1, z1 }) {
 
 function buildingHeight(b) {
   const t = b.tags;
+  const fixed = FIXES.floors.get(b.id);
+  if (fixed) return { h: fixed * CONFIG.storey, levels: fixed };
   const h = parseFloat(String(t.height ?? '').replace(',', '.'));
   if (h > 0) return { h, levels: Math.max(1, Math.round(h / CONFIG.storey)) };
   const levels = parseFloat(t['building:levels']);
   if (levels > 0) return { h: levels * CONFIG.storey, levels: Math.round(levels) };
+  // nothing known: a kiosk or shed stays one storey, anything else gets a seeded height
+  if (Math.abs(signedArea(b.pts)) < CONFIG.smallBuilding) return { h: CONFIG.storey, levels: 1 };
   const [lo, hi] = CONFIG.randomHeight;
   const rh = lo + hash01(b.id, 7) * (hi - lo);
   return { h: rh, levels: Math.max(1, Math.round(rh / CONFIG.storey)) };
@@ -96,9 +101,12 @@ function buildingHeight(b) {
 export function projectFeatures(f, box) {
   const { toXZ, bounds } = projection(box);
   const B = bounds;
+  // the world round the map: land cover and water reach this far past the edge, seen faded
+  const M = CONFIG.surroundings;
+  const outer = { x0: B.x0 - M, z0: B.z0 - M, x1: B.x1 + M, z1: B.z1 + M, w: B.w + 2 * M, d: B.d + 2 * M };
   const inBox = (x, z) => x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1;
   const poly = (ring) => cleanRing(ring.map(toXZ));
-  const world = { bounds, buildings: [], roads: [], junctions: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [] };
+  const world = { bounds, outer, buildings: [], roads: [], junctions: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [] };
 
   // buildings: whole, kept when their middle is inside the box
   for (const b of f.buildings) {
@@ -106,7 +114,11 @@ export function projectFeatures(f, box) {
     if (pts.length < 3) continue;
     const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cz = pts.reduce((s, p) => s + p[1], 0) / pts.length;
     if (!inBox(cx, cz)) continue;
-    world.buildings.push({ id: b.id, pts, ...buildingHeight(b), tags: b.tags });
+    world.buildings.push({ id: b.id, pts, ...buildingHeight({ ...b, pts }), tags: b.tags });
+  }
+  for (const t of f.theatres) {
+    const pts = poly(t.ring);
+    if (pts.length >= 3) world.theatres.push({ id: t.id, pts, tags: t.tags });
   }
 
   // junctions: nodes where three or more car-road arms meet (found before cutting, from shared node ids)
@@ -135,21 +147,28 @@ export function projectFeatures(f, box) {
     const pts = r.line.map(toXZ);
     for (const piece of clipLine(pts, B)) {
       world.roads.push({ id: r.id, kind: r.kind, car: r.car, width: W[r.kind] ?? (r.car ? 6 : 2), pts: piece, tags: r.tags,
-        sidewalk: r.car && r.kind !== 'service' && r.tags.sidewalk !== 'no' });
+        sidewalk: r.car && r.kind !== 'service' && r.tags.sidewalk !== 'no', aisle: !!r.aisle });
     }
   }
 
-  const areas = (list, key) => {
+  // land cover reaches past the edge (the outer frame); parking stays inside the map
+  const areas = (list, key, frame = outer) => {
     for (const a of list) {
-      const pts = clipPolygon(poly(a.ring), B);
+      const pts = clipPolygon(poly(a.ring), frame);
       if (pts.length >= 3 && Math.abs(signedArea(pts)) > 1) world[key].push(key === 'green' ? { kind: a.kind, id: a.id, pts } : pts);
     }
   };
-  areas(f.water.map((w) => ({ ring: w.ring })), 'water');
+  // Water is kept whole: the lake is one long outline wrapped round the peninsula, and cutting it
+  // makes a ring that touches itself. The water plane only covers the outer frame anyway.
+  for (const w of f.water) {
+    const pts = poly(w.ring);
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    if (pts.length >= 3 && Math.max(...xs) > outer.x0 && Math.min(...xs) < outer.x1 && Math.max(...zs) > outer.z0 && Math.min(...zs) < outer.z1) world.water.push(pts);
+  }
   areas(f.green, 'green');
-  areas(f.parking.map((p) => ({ ring: p.ring })), 'parking');
+  areas(f.parking.map((p) => ({ ring: p.ring })), 'parking', B);
   areas(f.residential.map((p) => ({ ring: p.ring })), 'residential');
-  for (const w of f.waterways) for (const piece of clipLine(w.line.map(toXZ), B)) world.waterways.push({ pts: piece, kind: w.kind });
+  for (const w of f.waterways) for (const piece of clipLine(w.line.map(toXZ), outer)) world.waterways.push({ pts: piece, kind: w.kind });
   for (const t of f.trees) { const [x, z] = toXZ(t); if (inBox(x, z)) world.trees.push([x, z]); }
   return world;
 }

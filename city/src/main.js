@@ -15,7 +15,7 @@ import { createPixelPass } from './pixelPass.js';
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('scene');
 const status = document.getElementById('status');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);                           // sizes below are in real screen pixels already
 renderer.info.autoReset = false;                     // count whole frames (scene + pixel pass), reset in the loop
 
@@ -25,12 +25,17 @@ const sun = new THREE.DirectionalLight();
 scene.add(ambient, sun, sun.target);
 
 const rig = createCamera(canvas);
-const zoomed = () => { const z = CONFIG.camera.zooms; parts?.props.setZoom(Math.log(rig.pixelsPerMetre / z[0]) / Math.log(z[z.length - 1] / z[0])); };
+const zoomed = () => {
+  if (!parts) return;
+  const z = CONFIG.camera.zooms, ppm = rig.pixelsPerMetre;
+  parts.props.setZoom(Math.log(ppm / z[0]) / Math.log(z[z.length - 1] / z[0]), ppm);
+  parts.roads.detail.visible = ppm >= CONFIG.detail.paint;
+};
 rig.onZoom(zoomed);
 const pass = createPixelPass(renderer);
 let moodName = params.get('mood') === 'day' ? 'day' : 'night';
 let pixel = params.get('pixel') !== '0';
-let areaId = AREAS[params.get('area')] ? params.get('area') : 'city';
+let areaId = AREAS[params.get('area')] ? params.get('area') : Object.keys(AREAS)[0];
 let parts = null;
 
 const say = (text) => { status.textContent = text; status.hidden = !text; };
@@ -75,11 +80,16 @@ function show(data, box) {
   const roads = buildRoads(world);
   const buildings = buildBuildings(world, mood);
   const props = buildProps(world, roads, buildings.roofSpots, mood);
+  ground.setLights(props.lamps);                     // lamplight on the water
   root.add(ground.group, roads.group, buildings.group, props.group);
   scene.add(root);
-  parts = { root, ground, buildings, props };
+  parts = { root, ground, roads, buildings, props };
   zoomed();
   rig.setBounds(world.bounds);
+  pass.setMap(world.bounds);                         // the picture fades past these edges
+  // map building: &x=..&z=.. looks at that point (metres from the middle), &zoom=.. picks a zoom step
+  if (params.has('x') && params.has('z')) rig.lookAt(+params.get('x'), +params.get('z'));
+  if (params.has('zoom')) rig.zoomTo(+params.get('zoom'));
   applyMood();
   const info = `${world.buildings.length} buildings, ${world.roads.length} street pieces, ${props.counts.trees} trees, ` +
     `${props.counts.lamps} lamps, ${props.counts.cars} cars, ${props.counts.people} people (${Math.round(performance.now() - t0)} ms)`;

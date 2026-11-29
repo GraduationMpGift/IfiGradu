@@ -116,9 +116,12 @@ export function buildRoads(world) {
   }
 
   // ---- layers ----
-  const sidewalk = layer(), foot = layer(), asphalt = layer(), curb = layer(), paint = layer(), yellow = layer();
+  const sidewalk = layer(), foot = layer(), asphalt = layer(), curb = layer(), paint = layer(), yellow = layer(), lane = layer();
   for (const r of roads) {
-    if (r.car) {
+    if (r.aisle) {
+      // a parking aisle is a lane of the car park, not a street: car-park surface, no lines
+      ribbon(lane, r.pts, CONFIG.parking.aisle, Y.foot, onEdge);
+    } else if (r.car) {
       ribbon(asphalt, r.pts, r.width, Y.asphalt, onEdge);
       if (r.sidewalk) ribbon(sidewalk, r.pts, r.width + R.sidewalk * 2, Y.sidewalk, onEdge);
     } else {
@@ -136,7 +139,7 @@ export function buildRoads(world) {
         const nx = (-(bz - az) / len) * R.curb / 2, nz = ((bx - ax) / len) * R.curb / 2;
         curb.quad([ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz], Y.curb);
       } run = null; };
-      walk(r.pts, side * (r.width / 2 + R.curb / 2), 1, (x, z) => {
+      walk(r.pts, side * (r.width / 2 + R.curb / 2), 2, (x, z) => {
         if (onOtherRoad(x, z, ri, 0.3)) { flush(); return; }
         (run ??= []).push([x, z]);
       });
@@ -150,11 +153,11 @@ export function buildRoads(world) {
     if (!major && !MINOR.has(r.kind)) return;
     const [on, off] = R.dash;
     const offsets = major ? [-0.2, 0.2] : [0];
+    const step = major ? 2 : on + off, len = major ? 2 : on;
     for (const o of offsets) {
-      walk(r.pts, o, 0.5, (x, z, ux, uz, t) => {
-        if (!major && (t % (on + off)) >= on) return;
-        if (onOtherRoad(x, z, ri, R.junctionClear, [ux, uz])) return;
-        const L = major ? yellow : paint, hw = major ? 0.06 : 0.075, len = 0.5;
+      walk(r.pts, o, step, (x, z, ux, uz) => {
+        if (onOtherRoad(x + (ux * len) / 2, z + (uz * len) / 2, ri, R.junctionClear, [ux, uz])) return;
+        const L = major ? yellow : paint, hw = major ? 0.06 : 0.075;
         const nx = -uz * hw, nz = ux * hw;
         L.quad([x + nx, z + nz], [x + ux * len + nx, z + uz * len + nz], [x + ux * len - nx, z + uz * len - nz], [x - nx, z - nz], Y.paint);
       });
@@ -179,18 +182,35 @@ export function buildRoads(world) {
     }
   }
 
-  const group = new THREE.Group();
-  const add = (L, mat) => { const m = L.mesh(mat); if (m) group.add(m); };
+  const group = new THREE.Group(), detail = new THREE.Group();   // detail: curbs and paint, hidden when zoomed far out
+  group.add(detail);
+  const add = (L, mat, into = group) => { const m = L.mesh(mat); if (m) into.add(m); };
   add(sidewalk, tileMaterial('#7d8aa6', '#4d5670'));
   add(foot, tileMaterial('#8f8a86', '#5e5955'));
   add(asphalt, new THREE.MeshLambertMaterial({ color: CONFIG.ground.asphalt }));
-  add(curb, new THREE.MeshLambertMaterial({ color: '#a9b2c4' }));
-  add(paint, new THREE.MeshLambertMaterial({ color: '#e8ecf5' }));
-  add(yellow, new THREE.MeshLambertMaterial({ color: '#e0b040' }));
+  add(lane, new THREE.MeshLambertMaterial({ color: CONFIG.ground.aisle }));
+  add(curb, new THREE.MeshLambertMaterial({ color: '#a9b2c4' }), detail);
+  add(paint, new THREE.MeshLambertMaterial({ color: '#e8ecf5' }), detail);
+  add(yellow, new THREE.MeshLambertMaterial({ color: '#e0b040' }), detail);
 
   // ---- where things stand along the streets ----
   const P = CONFIG.props;
   const lamps = [], roadTrees = [], parked = [], walks = [];
+
+  // car parks: a paved sidewalk round the edge, with lamps along it facing in
+  const lotWalk = layer();
+  for (const lot of world.parking) {
+    const ring = lot.concat([lot[0]]);
+    ribbon(lotWalk, ring, R.sidewalk, Y.sidewalk + 0.005, () => false);
+    const cx = lot.reduce((s2, q) => s2 + q[0], 0) / lot.length, cz = lot.reduce((s2, q) => s2 + q[1], 0) / lot.length;
+    walk(ring, 0, CONFIG.props.lampEvery, (x, z) => {
+      const dx = cx - x, dz = cz - z, d = Math.hypot(dx, dz) || 1;
+      lamps.push({ x, z, face: [dx / d, dz / d] });
+    }, 4);
+  }
+  add(lotWalk, tileMaterial('#7d8aa6', '#4d5670'));
+  // aisles, for the cars and the tree rows between the bays (props.js)
+  const aisles = roads.filter((r) => r.aisle).map((r) => r.pts);
   car.forEach((r, ri) => {
     const r1 = rng(Math.abs(r.id % 2147483647) + 17);
     if (r.sidewalk) {
@@ -220,5 +240,5 @@ export function buildRoads(world) {
     }
   });
 
-  return { group, lamps, roadTrees, parked, walks, onAnyRoad };
+  return { group, detail, lamps, roadTrees, parked, walks, aisles, onAnyRoad };
 }

@@ -1,9 +1,10 @@
-// The ground of one area: a slab (the edge of the diorama), residential land, parks and pitches,
-// parking, and water with a slow shimmer.
+// The ground: land, residential land, woods, scrub, fields, parks, pitches, parking, and the lake.
+// It reaches past the edge of the map (the outer frame), where the picture fades into the night,
+// so the map does not end in a hard cut.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
-const Y = { residential: 0.01, green: 0.03, parking: 0.04, water: 0.02 };
+const Y = { land: 0, residential: 0.01, green: 0.03, parking: 0.04, water: 0.05, stream: 0.06 };
 
 function polygons(list, y) {
   const P = [];
@@ -25,52 +26,175 @@ function polygons(list, y) {
   return g;
 }
 
-function waterMaterial(mood) {
-  const m = new THREE.MeshLambertMaterial({ color: mood.water });
-  const uniforms = { uTime: { value: 0 }, uGlint: { value: new THREE.Color(mood.waterGlint) } };
+// ---- small greyscale maps over the outer frame, for the water shader ----
+
+// Rasterise shapes (or dots) into one byte per cell, then soften with three box blurs (about a
+// Gaussian). Returns a texture; row 0 is the frame's north edge.
+function softMap(F, scale, draw, radius) {
+  const w = Math.ceil(F.w / scale), h = Math.ceil(F.d / scale);
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.strokeStyle = '#fff';
+  draw(g, (x) => (x - F.x0) / scale, (z) => (z - F.z0) / scale);
+  const rgba = g.getImageData(0, 0, w, h).data;
+  let a = new Float32Array(w * h), b = new Float32Array(w * h);
+  for (let i = 0; i < a.length; i++) a[i] = rgba[i * 4 + 3] / 255;
+  const pass = (src, dst, horizontal) => {
+    const n = horizontal ? w : h, m = horizontal ? h : w, at = (i, j) => (horizontal ? j * w + i : i * w + j);
+    for (let j = 0; j < m; j++) {
+      let sum = 0;
+      for (let i = -radius; i <= radius; i++) sum += src[at(Math.min(n - 1, Math.max(0, i)), j)];
+      for (let i = 0; i < n; i++) {
+        dst[at(i, j)] = sum / (radius * 2 + 1);
+        sum += src[at(Math.min(n - 1, i + radius + 1), j)] - src[at(Math.max(0, i - radius), j)];
+      }
+    }
+  };
+  for (let k = 0; k < 3; k++) { pass(a, b, true); pass(b, a, false); }
+  const bytes = new Uint8Array(w * h);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = Math.round(Math.min(1, a[i]) * 255);
+  const tex = new THREE.DataTexture(bytes, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// The lake: lighter in the shallows, deep blue further out, a soft line of foam at the shore that
+// comes and goes, short glints drifting over it, and at night the lamps' light on the water.
+function waterMaterial(mood, F, shore) {
+  const W = CONFIG.water;
+  const m = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const uniforms = {
+    uTime: { value: 0 }, uShore: { value: shore }, uLights: { value: null }, uFrame: { value: new THREE.Vector4(F.x0, F.z0, F.w, F.d) },
+    uShallow: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uFoam: { value: new THREE.Color() },
+    uGlint: { value: new THREE.Color() }, uLampColor: { value: new THREE.Color(W.lampColor) }, uLamps: { value: 0 }, uHasLights: { value: 0 }
+  };
+  const set = (md) => {
+    uniforms.uShallow.value.set(md.waterShallow); uniforms.uDeep.value.set(md.water);
+    uniforms.uFoam.value.set(md.waterFoam); uniforms.uGlint.value.set(md.waterGlint); uniforms.uLamps.value = md.lamps * W.lampStrength;
+  };
+  set(mood);
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;\nuniform float uTime;\nuniform vec3 uGlint;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec2 vGround;
+uniform float uTime, uLamps, uHasLights;
+uniform sampler2D uShore, uLights;
+uniform vec4 uFrame;
+uniform vec3 uShallow, uDeep, uFoam, uGlint, uLampColor;
+float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-{ vec2 p = vGround * 0.35;
-  float w = sin(p.x * 1.7 + uTime * 0.9) * sin(p.y * 2.3 - uTime * 0.7) + sin((p.x + p.y) * 0.9 + uTime * 0.5) * 0.5;
-  float g = smoothstep(1.05, 1.35, w);
-  diffuseColor.rgb = mix(diffuseColor.rgb, uGlint, g * 0.8); }`);
+{
+  vec2 uv = (vGround - uFrame.xy) / uFrame.zw;
+  float depth = texture2D(uShore, uv).r;                       // 0 at the shore, 1 well out
+  vec3 col = mix(uShallow, uDeep, smoothstep(0.3, 0.8, depth));
+  // glints: short dashes drifting slowly, each blinking on and off
+  vec2 q = vec2(vGround.x + uTime * 0.6, vGround.y - uTime * 0.15);
+  vec2 cell = floor(q / vec2(8.0, 3.0)), f = fract(q / vec2(8.0, 3.0));
+  float h = wHash(cell);
+  float dash = step(0.15, f.x) * step(f.x, 0.5) * step(0.4, f.y) * step(f.y, 0.62);
+  float blink = step(0.45, sin(uTime * 1.2 + h * 40.0));
+  col = mix(col, uGlint, dash * blink * step(h, 0.05 + 0.1 * depth) * 0.9);
+  // foam: a thin line along the shore that swells and fades
+  float band = smoothstep(0.02, 0.05, depth) * (1.0 - smoothstep(0.07, 0.12, depth));
+  float swell = 0.5 + 0.5 * sin(uTime * 0.9 - depth * 60.0 + vGround.x * 0.02);
+  col = mix(col, uFoam, band * swell * 0.55);
+  diffuseColor.rgb = col;
+  // lamplight on the water, broken up by the ripples
+  if (uHasLights > 0.5) {
+    float lamp = texture2D(uLights, uv).r;
+    float wobble = 0.55 + 0.45 * sin(vGround.x * 0.7 + uTime * 2.1) * sin(vGround.y * 1.9 - uTime * 1.6);
+    totalEmissiveRadiance += uLampColor * lamp * wobble * uLamps * (1.0 - smoothstep(0.15, 0.6, depth));   // only near the shore
+  }
+}`);
   };
-  return { material: m, uniforms };
+  return { material: m, uniforms, set };
 }
 
 export function buildGround(world, mood) {
-  const B = world.bounds, group = new THREE.Group();
-  // the slab: its top is the ground, its sides show the cut
-  const G = CONFIG.ground, side = new THREE.MeshLambertMaterial({ color: G.side });
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(B.w, 6, B.d), [side, side, new THREE.MeshLambertMaterial({ color: G.slab }), side, side, side]);
-  slab.position.set((B.x0 + B.x1) / 2, -3, (B.z0 + B.z1) / 2);
-  group.add(slab);
+  const F = world.outer, group = new THREE.Group(), G = CONFIG.ground;
+  const lambert = (color) => new THREE.MeshLambertMaterial({ color });
+  const plane = new THREE.PlaneGeometry(F.w, F.d).rotateX(-Math.PI / 2);
+  const middle = [(F.x0 + F.x1) / 2, (F.z0 + F.z1) / 2];
 
-  const add = (geo, mat) => { if (geo) group.add(new THREE.Mesh(geo, mat)); };
-  add(polygons(world.residential, Y.residential), new THREE.MeshLambertMaterial({ color: G.residential }));
-  const kind = (k) => world.green.filter((g) => g.kind === k).map((g) => g.pts);
-  add(polygons([...kind('park'), ...kind('garden'), ...kind('grass')], Y.green), new THREE.MeshLambertMaterial({ color: '#2e5c3c' }));
-  add(polygons(kind('forest'), Y.green), new THREE.MeshLambertMaterial({ color: '#1f4430' }));
-  add(polygons(kind('pitch'), Y.green + 0.005), new THREE.MeshLambertMaterial({ color: '#3f7a46' }));
-  add(polygons(world.parking, Y.parking), new THREE.MeshLambertMaterial({ color: '#3b404d' }));
-  const water = waterMaterial(mood);
-  add(polygons(world.water, Y.water), water.material);
-  // streams and channels as thin water strips
+  // the land: one plane under everything, reaching past the map's edge
+  const land = new THREE.Mesh(plane, lambert(G.slab));
+  land.position.set(middle[0], Y.land, middle[1]);
+  group.add(land);
+
+  // Areas are not triangulated: the lake and the woods have long, twisted outlines that break the
+  // triangulation. Each outline is drawn as a fan of triangles from its first corner that only flips
+  // one stencil bit, so every point inside ends up flipped an odd number of times. Then one plane
+  // over the frame is drawn in that area's colour only where its bit is set. Each kind of area has
+  // its own bit, so they never disturb one another.
+  function area(list, y, material, bit) {
+    const fan = [];
+    for (const pts of list) {
+      const [x0, z0] = pts[0];
+      for (let i = 1; i < pts.length - 1; i++) fan.push(x0, y, z0, pts[i][0], y, pts[i][1], pts[i + 1][0], y, pts[i + 1][1]);
+    }
+    if (!fan.length) return;
+    const fg = new THREE.BufferGeometry();
+    fg.setAttribute('position', new THREE.Float32BufferAttribute(fan, 3));
+    const marks = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({
+      colorWrite: false, depthWrite: false, depthTest: false, side: THREE.DoubleSide,
+      stencilWrite: true, stencilWriteMask: bit, stencilFunc: THREE.AlwaysStencilFunc,
+      stencilFail: THREE.InvertStencilOp, stencilZFail: THREE.InvertStencilOp, stencilZPass: THREE.InvertStencilOp
+    }));
+    marks.renderOrder = -10; marks.frustumCulled = false;
+    Object.assign(material, {
+      stencilWrite: true, stencilWriteMask: 0, stencilRef: bit, stencilFuncMask: bit, stencilFunc: THREE.EqualStencilFunc,
+      stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp
+    });
+    const fill = new THREE.Mesh(plane, material);
+    fill.position.set(middle[0], y, middle[1]);
+    fill.renderOrder = -9;
+    group.add(marks, fill);
+  }
+  const kind = (...k) => world.green.filter((g) => k.includes(g.kind)).map((g) => g.pts);
+  area(world.residential, Y.residential, lambert(G.residential), 128);
+  area(kind('farm'), Y.green - 0.015, lambert(G.farm), 64);
+  area(kind('scrub'), Y.green - 0.01, lambert(G.scrub), 4);
+  area(kind('grass'), Y.green - 0.005, lambert(G.grass), 8);
+  area(kind('forest'), Y.green, lambert(G.forest), 2);
+  area(kind('park', 'garden'), Y.green + 0.002, lambert(G.park), 16);
+  area([...kind('pitch'), ...world.parking], Y.parking, lambert(G.parking), 32);   // pitches are drawn again on top, below
+
+  // the lake, with its shore map
+  const W = CONFIG.water;
+  const shore = softMap(F, W.mapScale, (g, X, Z) => {
+    g.beginPath();
+    for (const pts of world.water) { pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.closePath(); }
+    g.fill('evenodd');
+  }, W.shoreBlur);
+  const water = waterMaterial(mood, F, shore);
+  area(world.water, Y.water, water.material, 1);
+  const pitch = polygons(kind('pitch'), Y.parking + 0.005);
+  if (pitch) group.add(new THREE.Mesh(pitch, lambert('#3f7a46')));
+
+  // streams and channels as thin strips of the same water
   const ww = [];
   for (const w of world.waterways) for (let i = 0; i < w.pts.length - 1; i++) {
     const [ax, az] = w.pts[i], [bx, bz] = w.pts[i + 1], len = Math.hypot(bx - ax, bz - az) || 1, h = w.kind === 'river' ? 6 : 1.5;
     const nx = (-(bz - az) / len) * h, nz = ((bx - ax) / len) * h;
     ww.push([[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz]]);
   }
-  add(polygons(ww, Y.water + 0.01), water.material);
+  const streams = polygons(ww, Y.stream);
+  if (streams) group.add(new THREE.Mesh(streams, lambert(mood.water)));
 
   return {
     group,
     update(t) { water.uniforms.uTime.value = t; },
-    setMood(m) { water.material.color.set(m.water); water.uniforms.uGlint.value.set(m.waterGlint); }
+    // The lamps' light on the water: their positions blurred into a soft map.
+    setLights(lamps) {
+      if (!lamps.length) return;
+      water.uniforms.uLights.value = softMap(F, W.mapScale, (g, X, Z) => {
+        for (const l of lamps) { g.beginPath(); g.arc(X(l.x), Z(l.z), W.lampRadius / W.mapScale, 0, Math.PI * 2); g.fill(); }
+      }, W.lampBlur);
+      water.uniforms.uHasLights.value = 1;
+    },
+    setMood(m) { water.set(m); }
   };
 }

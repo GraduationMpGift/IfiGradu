@@ -39,6 +39,33 @@ float cellHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719)))
   return m;
 }
 
+// An open-air theatre: a round paved stage and low tiers of seats curving round it, open on one
+// side. Its size comes from the mapped outline (centre and mean radius).
+function amphitheatre(t) {
+  const T = CONFIG.theatre, g = new THREE.Group();
+  const cx = t.pts.reduce((s, p) => s + p[0], 0) / t.pts.length, cz = t.pts.reduce((s, p) => s + p[1], 0) / t.pts.length;
+  const R = t.pts.reduce((s, p) => s + Math.hypot(p[0] - cx, p[1] - cz), 0) / t.pts.length;
+  const stone = new THREE.MeshLambertMaterial({ color: '#bccbe2' }), floor = new THREE.MeshLambertMaterial({ color: '#93a8cc' });
+  const stage = new THREE.Mesh(new THREE.CircleGeometry(R * T.stage, 32).rotateX(-Math.PI / 2), floor);
+  stage.position.set(cx, 0.12, cz);
+  g.add(stage);
+  const rad = THREE.MathUtils.degToRad, half = rad(T.opening) / 2, open = rad(T.openTo);
+  const a0 = open + half, a1 = open + Math.PI * 2 - half, steps = 40;
+  const ring = (1 - T.stage) / T.tiers;               // share of the radius each tier takes
+  for (let k = 0; k < T.tiers; k++) {
+    const r0 = R * (T.stage + ring * k), r1 = R * (T.stage + ring * (k + 1));
+    // shape in (x, -z): after turning it flat, its depth becomes the height of the tier
+    const pts = [];
+    for (let i = 0; i <= steps; i++) { const a = a0 + ((a1 - a0) * i) / steps; pts.push(new THREE.Vector2(Math.cos(a) * r1, -Math.sin(a) * r1)); }
+    for (let i = steps; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / steps; pts.push(new THREE.Vector2(Math.cos(a) * r0, -Math.sin(a) * r0)); }
+    const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: T.tierHeight * (k + 1), bevelEnabled: false }).rotateX(-Math.PI / 2);
+    const tier = new THREE.Mesh(geo, stone);
+    tier.position.set(cx, 0.1, cz);
+    g.add(tier);
+  }
+  return g;
+}
+
 export function buildBuildings(world, mood) {
   const group = new THREE.Group();
   const P = [], N = [], C = [], WALL = [], BLD = [];          // walls
@@ -111,6 +138,7 @@ export function buildBuildings(world, mood) {
   rg.computeVertexNormals();
   const roofs = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(walls, roofs);
+  for (const t of world.theatres ?? []) group.add(amphitheatre(t));
 
   return {
     group, roofSpots,

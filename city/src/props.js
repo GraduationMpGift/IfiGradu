@@ -1,5 +1,7 @@
-// Everything that repeats, each kind drawn as one InstancedMesh: trees, streetlamps (with a glow
-// and a pool of light on the ground), rooftop units, parked cars, and pedestrians on the sidewalks.
+// Everything that repeats, drawn with InstancedMesh: trees and bushes, streetlamps (with a glow and
+// a pool of light on the ground), rooftop units, parked cars, and pedestrians on the sidewalks.
+// Each kind is split into square tiles, so tiles off screen are skipped when zoomed in; small things
+// are hidden when zoomed far out.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng, pick } from './random.js';
@@ -7,16 +9,28 @@ import { pointInPolygon, distToSegment, signedArea } from './project.js';
 
 const tmp = new THREE.Object3D(), col = new THREE.Color();
 
+// One InstancedMesh per tile of the map; returns a group of them (or null when there is nothing).
 function instanced(geo, mat, items, place, color) {
   if (!items.length) return null;
-  const m = new THREE.InstancedMesh(geo, mat, items.length);
+  const T = CONFIG.props.tile, tiles = new Map();
   items.forEach((it, i) => {
-    tmp.position.set(0, 0, 0); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1);
-    place(it, tmp); tmp.updateMatrix(); m.setMatrixAt(i, tmp.matrix);
-    if (color) m.setColorAt(i, col.set(color(it, i)));
+    const k = Math.floor(it.x / T) + ',' + Math.floor(it.z / T);
+    if (!tiles.has(k)) tiles.set(k, []);
+    tiles.get(k).push(i);
   });
-  m.instanceMatrix.needsUpdate = true;
-  return m;
+  const g = new THREE.Group();
+  for (const idx of tiles.values()) {
+    const m = new THREE.InstancedMesh(geo, mat, idx.length);
+    idx.forEach((i, j) => {
+      tmp.position.set(0, 0, 0); tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1);
+      place(items[i], tmp); tmp.updateMatrix(); m.setMatrixAt(j, tmp.matrix);
+      if (color) m.setColorAt(j, col.set(color(items[i], i)));
+    });
+    m.instanceMatrix.needsUpdate = true;
+    m.computeBoundingSphere();                       // lets the tile be skipped when it is off screen
+    g.add(m);
+  }
+  return g;
 }
 
 // A soft round spot, white in the middle, for lamp glows and light pools.
@@ -35,7 +49,7 @@ export function buildProps(world, roads, roofSpots, mood) {
   // ---- what is already taken: buildings and all roads ----
   const CELL = 20, bgrid = new Map(), sgrid = new Map();
   const cells = (x0, z0, x1, z1, f) => { for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) f(cx + ',' + cz); };
-  for (const b of world.buildings) {
+  for (const b of [...world.buildings, ...(world.theatres ?? [])]) {
     const xs = b.pts.map((p) => p[0]), zs = b.pts.map((p) => p[1]);
     cells(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), (k) => { if (!bgrid.has(k)) bgrid.set(k, []); bgrid.get(k).push(b.pts); });
   }
@@ -48,32 +62,73 @@ export function buildProps(world, roads, roofSpots, mood) {
   const inBuilding = (x, z) => (bgrid.get(at(x, z)) ?? []).some((pts) => pointInPolygon(x, z, pts));
   const onPaving = (x, z, pad = 0.5) => (sgrid.get(at(x, z)) ?? []).some((s) => distToSegment(x, z, s.ax, s.az, s.bx, s.bz) < s.w / 2 + pad);
   const free = (x, z) => !inBuilding(x, z) && !onPaving(x, z);
+  // is any building within about d metres? (lamps only light streets where people live)
+  const nearBuilding = (x, z, d) => {
+    for (let cx = Math.floor((x - d) / CELL); cx <= Math.floor((x + d) / CELL); cx++)
+      for (let cz = Math.floor((z - d) / CELL); cz <= Math.floor((z + d) / CELL); cz++) if (bgrid.has(cx + ',' + cz)) return true;
+    return false;
+  };
 
-  // ---- trees: parks, along primary roads, single mapped trees ----
-  const trees = [];
-  for (const g of world.green) {
-    if (g.kind === 'pitch') continue;
-    const area = Math.abs(signedArea(g.pts));
-    const want = Math.floor(area / (g.kind === 'forest' ? P.parkTreeArea / 2.5 : P.parkTreeArea));
-    const xs = g.pts.map((p) => p[0]), zs = g.pts.map((p) => p[1]);
-    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
-    for (let k = 0, tries = 0; k < want && tries < want * 4 && trees.length < P.maxTrees; tries++) {
-      const x = x0 + r() * (x1 - x0), z = z0 + r() * (z1 - z0);
-      if (!pointInPolygon(x, z, g.pts) || !free(x, z)) continue;
-      trees.push({ x, z, s: 0.8 + r() * 0.55 }); k++;
+  // ---- car parks with mapped aisles: cars nose-in on both sides, a row of trees behind each row of
+  // cars (between back-to-back bays), like the lakeside car park on Λεωφ. Κύκνων ----
+  const K = CONFIG.parking, inLot = (x, z) => world.parking.find((lot) => pointInPolygon(x, z, lot));
+  const aisleCars = [], lotTrees = [], lotsWithAisles = new Set();
+  const along = (pts, offset, step, f) => {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i], [bx, bz] = pts[i + 1], len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.01) continue;
+      const ux = (bx - ax) / len, uz = (bz - az) / len;
+      for (let t = step / 2; t < len; t += step) f(ax + ux * t - uz * offset, az + uz * t + ux * offset, ux, uz);
+    }
+  };
+  for (const pts of roads.aisles) {
+    for (const side of [-1, 1]) {
+      along(pts, side * (K.aisle / 2 + K.carDepth / 2), K.bay, (x, z, ux, uz) => {
+        const lot = inLot(x, z);
+        if (!lot || inBuilding(x, z)) return;
+        lotsWithAisles.add(lot);
+        if (r() < P.aisleFill) aisleCars.push({ x, z, rot: Math.atan2(-uz * side, ux * side) });
+      });
+      along(pts, side * (K.aisle / 2 + K.carDepth + 0.7), P.lotTreeEvery, (x, z) => {
+        if (inLot(x, z) && !inBuilding(x, z)) lotTrees.push({ x, z, s: 0.85 + r() * 0.3 });
+      });
     }
   }
+
+  // ---- trees: parks, woods, along primary roads, single mapped trees; bushes on scrub ----
+  const trees = [], bushes = [];
+  const per = { park: P.parkTreeArea, garden: P.parkTreeArea, grass: P.parkTreeArea * 3, forest: P.woodTreeArea, scrub: P.scrubBushArea };
+  // parks first, so the town's trees are never squeezed out by the size of the woods
+  const order = ['park', 'garden', 'grass', 'forest', 'scrub'];
+  const B = world.bounds, inMap = (x, z) => x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1;
+  for (const g of world.green.filter((g) => per[g.kind]).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {
+    const list = g.kind === 'scrub' ? bushes : trees;
+    const area = Math.abs(signedArea(g.pts));
+    const want = Math.floor(area / per[g.kind]);
+    const xs = g.pts.map((p) => p[0]), zs = g.pts.map((p) => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    for (let k = 0, tries = 0; k < want && tries < want * 4 && list.length < P.maxTrees; tries++) {
+      const x = x0 + r() * (x1 - x0), z = z0 + r() * (z1 - z0);
+      if (!inMap(x, z) || !pointInPolygon(x, z, g.pts) || !free(x, z)) continue;
+      list.push({ x, z, s: (g.kind === 'forest' ? 1 : 0.8) + r() * 0.55 }); k++;
+    }
+  }
+  trees.push(...lotTrees);
   for (const t of roads.roadTrees) if (!inBuilding(t.x, t.z) && trees.length < P.maxTrees) trees.push({ x: t.x, z: t.z, s: 0.75 + r() * 0.3 });
   for (const [x, z] of world.trees) trees.push({ x, z, s: 1.1 });
   const greens = ['#1f4430', '#2e5c3c', '#44784b', '#143023', '#2e5c3c'];
-  const trunk = instanced(new THREE.CylinderGeometry(0.15, 0.22, 1.8, 5), new THREE.MeshLambertMaterial({ color: '#3a2614' }), trees,
+  const leaf = new THREE.MeshLambertMaterial({ color: '#ffffff' }), crownGeo = new THREE.IcosahedronGeometry(1.7, 0);
+  const trunk = instanced(new THREE.CylinderGeometry(0.15, 0.22, 1.8, 4, 1, true), new THREE.MeshLambertMaterial({ color: '#3a2614' }), trees,
     (t, o) => { o.position.set(t.x, 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
-  const crown = instanced(new THREE.IcosahedronGeometry(1.7, 0), new THREE.MeshLambertMaterial({ color: '#ffffff' }), trees,
+  const crown = instanced(crownGeo, leaf, trees,
     (t, o) => { o.position.set(t.x, 3.0 * t.s, t.z); o.scale.set(t.s, t.s * 1.1, t.s); o.rotation.y = t.x * 3.1; }, () => pick(greens, r()));
-  for (const m of [trunk, crown]) if (m) group.add(m);
+  const scrubGreens = ['#2b3b24', '#1f4430', '#3a4a2a'];
+  const bush = instanced(crownGeo, leaf, bushes,
+    (t, o) => { o.position.set(t.x, 0.7 * t.s, t.z); o.scale.set(t.s * 0.75, t.s * 0.5, t.s * 0.75); o.rotation.y = t.z * 2.3; }, () => pick(scrubGreens, r()));
+  for (const m of [trunk, crown, bush]) if (m) group.add(m);
 
   // ---- streetlamps: pole, arm, lamp head, glow and a pool of light ----
-  const lamps = roads.lamps.filter((l) => !inBuilding(l.x, l.z)).slice(0, P.maxLamps);
+  const lamps = roads.lamps.filter((l) => !inBuilding(l.x, l.z) && nearBuilding(l.x, l.z, P.lampReach)).slice(0, P.maxLamps);
   const H = 5.2, reach = 0.9;
   const head = new THREE.MeshBasicMaterial({ color: '#fff7e6' });
   const parts = [
@@ -107,8 +162,9 @@ export function buildProps(world, roads, roofSpots, mood) {
   for (const m of roofParts) if (m) group.add(m);
 
   // ---- parked cars: along streets and in car parks ----
-  const cars = roads.parked.filter((c) => !inBuilding(c.x, c.z));
+  const cars = aisleCars.concat(roads.parked.filter((c) => !inBuilding(c.x, c.z)));
   for (const lot of world.parking) {
+    if (lotsWithAisles.has(lot)) continue;                 // already filled along its aisles
     // rows lined up with the lot's longest side
     let best = 0, ux = 1, uz = 0;
     for (let i = 0; i < lot.length; i++) {
@@ -168,15 +224,26 @@ export function buildProps(world, roads, roofSpots, mood) {
   }
   placePeople(0);
 
-  const counts = { trees: trees.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
+  let lampsOn = true, lampPoolsOn = true;
+  const counts = { trees: trees.length + bushes.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
   return {
-    group, counts,
-    update(dt) { placePeople(dt); },
-    // glows stay small when zoomed out: k is 0 at the farthest zoom, 1 at the closest
-    setZoom(k) { const [a, b] = CONFIG.lampGlow; glowMat.size = Math.round(a + (b - a) * k); },
+    group, counts, lamps,
+    update(dt) { if (walkers?.visible) placePeople(dt); },
+    // k is 0 at the farthest zoom and 1 at the closest; ppm is picture pixels per metre.
+    // Glows stay small when zoomed out, and things too small to see are not drawn.
+    setZoom(k, ppm) {
+      const [a, b] = CONFIG.lampGlow, D = CONFIG.detail;
+      glowMat.size = Math.round(a + (b - a) * k);
+      if (walkers) walkers.visible = ppm >= D.people;
+      for (const m of [body, cabin]) if (m) m.visible = ppm >= D.cars;
+      for (const m of roofParts) if (m) m.visible = ppm >= D.roofProps;
+      lampPoolsOn = ppm >= D.lampPools;
+      if (pools) pools.visible = lampPoolsOn && lampsOn;
+    },
     setMood(m) {
       head.color.set(m.lamps > 0 ? '#fff7e6' : '#9aa3ad');
-      glow.visible = m.lamps > 0; if (pools) pools.visible = m.lamps > 0;
+      lampsOn = m.lamps > 0;
+      glow.visible = lampsOn; if (pools) pools.visible = lampsOn && lampPoolsOn;
     }
   };
 }

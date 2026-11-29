@@ -15,16 +15,15 @@ function square(a, b) {
 }
 
 export const AREAS = {
-  city: { name: 'Κέντρο', squares: 'E6–F7', box: square('E6', 'F7') },
-  university: { name: 'Πανεπιστήμιο', squares: 'B10–C10', box: square('B10', 'C10') }
+  kastoria: { name: 'Καστοριά', squares: 'B5–K10', box: square('B5', 'K10') }   // 4.5 x 3 km: the town, the peninsula, the university
 };
 
 // Tags kept from OpenStreetMap: the same filter for the bake, a live Overpass fetch and dropped files.
 export function wanted(tags = {}) {
   return !!(
     tags.building || tags.highway || tags.waterway ||
-    ['water', 'coastline', 'tree'].includes(tags.natural) ||
-    ['grass', 'forest', 'residential'].includes(tags.landuse) ||
+    ['water', 'coastline', 'tree', 'wood', 'scrub', 'heath', 'grassland'].includes(tags.natural) ||
+    ['grass', 'forest', 'residential', 'meadow', 'farmland', 'orchard', 'vineyard'].includes(tags.landuse) ||
     ['park', 'garden', 'pitch'].includes(tags.leisure) ||
     tags.amenity === 'parking'
   );
@@ -37,9 +36,9 @@ export function overpassQuery({ south, west, north, east }) {
 (
   nwr["building"]${b};
   way["highway"]${b};
-  nwr["natural"~"^(water|coastline|tree)$"]${b};
+  nwr["natural"~"^(water|coastline|tree|wood|scrub|heath|grassland)$"]${b};
   way["waterway"]${b};
-  nwr["landuse"~"^(grass|forest|residential)$"]${b};
+  nwr["landuse"~"^(grass|forest|residential|meadow|farmland|orchard|vineyard)$"]${b};
   nwr["leisure"~"^(park|garden|pitch)$"]${b};
   nwr["amenity"="parking"]${b};
 );

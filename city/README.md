@@ -1,13 +1,13 @@
 # Kastoria — isometric pixel city
 
-Two parts of Kastoria rebuilt from OpenStreetMap as a night-time pixel-art diorama:
+Kastoria rebuilt from OpenStreetMap as a night-time pixel-art diorama: grid squares **B5–K10** of
+`../reference/osm/kastoria_city_map.svg`, 4.5 × 3 km. The town and the old town, the whole peninsula
+with its wooded hill and the monastery, Καλλιθέα, ΛΥΒ, Νταηλάκη, the lakeside road and the university.
+About 3,000 buildings, 850 streets, 15,000 trees and bushes. Past the map's edge the lake, woods and
+fields carry on and fade into the night.
 
-| Area | Grid squares (see `../reference/osm/kastoria_city_map.svg`) | What is there |
-|---|---|---|
-| Κέντρο | E6–F7 (1 × 1 km) | the old town, Μεγ. Αλεξάνδρου, the lakeside park, Απόζαρι, the lake on both sides |
-| Πανεπιστήμιο | B10–C10 (1 × 0.5 km) | Πανεπιστήμιο Δυτικής Μακεδονίας, Παράρτημα Καστοριάς, its restaurant, Γήπεδο Νταηλάκη |
-
-This is the viewer. The walking game (memories, the bus to the graduation) goes on top of it later.
+The page opens on the whole town; you zoom in to discover it. The memories (places to find, shown
+as polaroids with a short text) come next.
 
 ## Run
 
@@ -31,7 +31,8 @@ npm run bake       cuts the areas out of ../reference/osm/kastoria_city.json int
 | Dithering on / off | `D` | ▦ |
 | Pixel pass on / off | `P` | |
 
-Addresses: `?area=university`, `?mood=day`, `?pixel=0`.
+Addresses: `?mood=day`, `?pixel=0`, and `?x=-500&z=-580&zoom=9` to look at a point (metres east and south of the
+map's middle) at a zoom step (0 is the farthest). The old town is around `x=-500&z=-580`.
 In `npm run dev` only: the **⟳ OSM** button fetches the area live from Overpass (cached, so reloads do not
 query again), and an `.osm`, Overpass `.json` or `.geojson` file dropped on the page is shown instead.
 
@@ -44,16 +45,25 @@ query again), and an `.osm`, Overpass `.json` or `.geojson` file dropped on the 
 | `src/project.js` | latitude/longitude to metres (equirectangular round the box centre), cutting to the box, finding junctions |
 | `src/buildings.js` | footprints raised to `height`, else `building:levels` × 3.2 m, else 6–15 m from the id; parapets, flat roofs; windows worked out in the wall shader |
 | `src/roads.js` | road ribbons by type, tiled sidewalks, curbs, centre lines, double yellow lines, zebra crosswalks; spots for lamps, roadside trees, parked cars, walking lines |
-| `src/ground.js` | the slab, water with shimmer, parks, pitches, parking, residential land |
+| `src/ground.js` | the slab, water with shimmer, woods, scrub, parks, pitches, parking, residential land; areas are filled with the stencil buffer, so the long lake and wood outlines need no triangulating |
 | `src/props.js` | instanced trees, streetlamps (glow and light pool), rooftop units, parked cars, pedestrians |
 | `src/camera.js` | isometric orthographic camera, pan, zoom steps, 90° turns, snapping to the pixel grid |
 | `src/pixelPass.js` | low-res render target, 1 px outlines from depth, Bayer dithering, palette snap, hard upscale |
 | `src/config.js` | every tunable number and colour, both palettes |
+| `src/fixes.js` | corrections where the data does not match the town (things to remove, floor counts), by OpenStreetMap id |
 | `src/random.js` | seeded randomness: the city is the same on every load |
 
-The whole city is about 35 draw calls: all walls are one mesh, every repeated object is one InstancedMesh.
+The whole map is about 190 draw calls and 625k triangles seen from the farthest zoom: all walls are one
+mesh, repeated objects are InstancedMesh in 500 m tiles (tiles off screen are skipped when zoomed in), and
+paint, curbs, cars, people and rooftop units are not drawn when zoomed far out.
 
 ## Data
 
-`public/data/*.json` are cut from the OpenStreetMap download of 2026-11-25.
-Map data © OpenStreetMap contributors, ODbL. The credit is on the page and must stay.
+`public/data/kastoria.json` is made by `npm run bake` from three downloads:
+
+- `../reference/osm/kastoria_city.json`: the whole city from OpenStreetMap (2026-11-25)
+- `../reference/osm/surroundings.json`: land cover (woods, fields, water) in a wider ring, for the faded edge (2026-11-30)
+- `../reference/msbuildings/kastoria_ms.geojson`: Microsoft's machine-traced building outlines, used only
+  where OpenStreetMap has no building (neighbourhoods such as ΛΥΒ and Νταηλάκη are barely mapped)
+
+Map data © OpenStreetMap contributors, ODbL. Building outlines © Microsoft, ODbL. Both credits are on the page and must stay.

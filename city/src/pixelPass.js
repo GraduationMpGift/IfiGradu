@@ -1,6 +1,7 @@
 // The pixel look. The scene is drawn into a small render target (colour and depth), then one pass
 // draws it to the screen with hard pixels: 1 px dark outlines from depth jumps and folds, ordered
-// (Bayer) dithering, and every pixel snapped to the nearest colour of a small palette.
+// (Bayer) dithering, and every pixel snapped to the nearest colour of a small palette. Past the
+// edge of the map the picture fades into the background, so the map has no hard cut.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
@@ -12,7 +13,10 @@ uniform vec2 uLow;              // size of the small picture
 uniform float uScale;           // screen pixels per picture pixel
 uniform float uRange;           // far - near, so depth reads in metres (orthographic depth is linear)
 uniform float uSil, uCrease, uOutlineAmt, uDither, uExposure, uMpp;   // uMpp: metres per picture pixel
-uniform vec3 uOutline;
+uniform vec3 uOutline, uBg;
+uniform mat4 uInvVP;            // picture position and depth back to the world
+uniform vec4 uBox;              // the map: x0, z0, x1, z1 in metres
+uniform vec3 uFade;             // starts this far inside the edge, full this far outside, how strong
 uniform vec3 uPalette[${MAX}];
 uniform int uCount;
 
@@ -44,6 +48,17 @@ void main() {
     if (s > near || (v < -fold && v > -near * 4.0)) c = mix(c, uOutline, uOutlineAmt);
   }
 
+  // fade past the map's edge: find where this pixel is on the ground
+  float raw = texture2D(tDepth, (p + 0.5) / uLow).x;
+  if (raw < 0.9999) {
+    vec4 w = uInvVP * vec4((p + 0.5) / uLow * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0);
+    vec3 pos = w.xyz / w.w;
+    float ox = max(max(uBox.x - pos.x, pos.x - uBox.z), 0.0), oz = max(max(uBox.y - pos.z, pos.z - uBox.w), 0.0);
+    float inside = min(min(pos.x - uBox.x, uBox.z - pos.x), min(pos.z - uBox.y, uBox.w - pos.z));
+    float s = (ox > 0.0 || oz > 0.0) ? length(vec2(ox, oz)) : -inside;
+    c = mix(c, uBg, smoothstep(-uFade.x, uFade.y, s) * uFade.z);
+  }
+
   c += bayer(p) * uDither;
 
   vec3 best = uPalette[0];
@@ -61,9 +76,10 @@ export function createPixelPass(renderer) {
   const P = CONFIG.pixel;
   const target = new THREE.WebGLRenderTarget(16, 16, {
     type: THREE.HalfFloatType,                     // no banding in the dark night colours
-    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true
+    minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, stencilBuffer: true   // stencil: the lake fill (ground.js)
   });
-  target.depthTexture = new THREE.DepthTexture(16, 16, THREE.UnsignedIntType);
+  target.depthTexture = new THREE.DepthTexture(16, 16, THREE.UnsignedInt248Type);
+  target.depthTexture.format = THREE.DepthStencilFormat;
 
   const palette = Array.from({ length: MAX }, () => new THREE.Vector3());
   const uniforms = {
@@ -71,7 +87,10 @@ export function createPixelPass(renderer) {
     uLow: { value: new THREE.Vector2(16, 16) }, uScale: { value: 2 }, uRange: { value: 1 },
     uSil: { value: P.silhouette }, uCrease: { value: P.crease }, uOutlineAmt: { value: P.outline },
     uDither: { value: P.dither ? P.ditherAmount : 0 }, uOutline: { value: new THREE.Vector3() },
-    uPalette: { value: palette }, uCount: { value: 0 }, uExposure: { value: 1 }, uMpp: { value: 1 }
+    uPalette: { value: palette }, uCount: { value: 0 }, uExposure: { value: 1 }, uMpp: { value: 1 },
+    uBg: { value: new THREE.Vector3() }, uInvVP: { value: new THREE.Matrix4() },
+    uBox: { value: new THREE.Vector4(-1e6, -1e6, 1e6, 1e6) },
+    uFade: { value: new THREE.Vector3(P.edgeFade.inside, P.edgeFade.outside, P.edgeFade.strength) }
   };
   const quad = new THREE.Mesh(
     new THREE.PlaneGeometry(2, 2),
@@ -98,12 +117,15 @@ export function createPixelPass(renderer) {
       list.forEach((hex, i) => srgb(hex, palette[i]));
       uniforms.uCount.value = list.length;
       srgb(mood.outline, uniforms.uOutline.value);
+      srgb(mood.background, uniforms.uBg.value);
       uniforms.uExposure.value = mood.exposure ?? 1;
     },
+    setMap(b) { uniforms.uBox.value.set(b.x0, b.z0, b.x1, b.z1); },
     toggleDither() { dither = !dither; uniforms.uDither.value = dither ? P.ditherAmount : 0; return dither; },
     render(scene, camera) {
       uniforms.uRange.value = camera.far - camera.near;
       uniforms.uMpp.value = (camera.top - camera.bottom) / uniforms.uLow.value.y;
+      uniforms.uInvVP.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse);
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
