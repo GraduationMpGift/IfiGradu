@@ -1,0 +1,27 @@
+{
+  "heights": {
+    "x0": -4000.0622437030756,
+    "z0": -2999.9931386090925,
+    "cell": 25,
+    "cols": 321,
+    "rows": 240,
+    "scale": 0.1,
+    "lakeLevel": 626,
+    "file": "terrain.bin"
+  },
+  "landcover": {
+    "x0": -4000.0622437030756,
+    "z0": -2999.9931386090925,
+    "w": 8000,
+    "d": 6000,
+    "cell": 8,
+    "kinds": {
+      "field": 0,
+      "grass": 1,
+      "woods": 2,
+      "scrub": 3
+    },
+    "file": "landcover.png"
+  },
+  "credit": "Land cover from Sentinel-2 cloudless 2024 by EOX IT Services GmbH (contains modified Copernicus Sentinel data); Copernicus DEM GLO-30"
+}

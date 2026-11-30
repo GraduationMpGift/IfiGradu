@@ -3,10 +3,12 @@
 // so the map does not end in a hard cut.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
+import { tint } from './tints.js';
+import { groundGrid } from './terrain.js';
 
 const Y = { land: 0, residential: 0.01, green: 0.03, parking: 0.04, water: 0.05, stream: 0.06 };
 
-function polygons(list, y) {
+function polygons(list, y, heightAt = () => 0) {
   const P = [];
   for (const pts of list) {
     let tris = [];
@@ -14,7 +16,7 @@ function polygons(list, y) {
     for (const [a, b, c] of tris) {
       const A = pts[a], Bp = pts[b], Cp = pts[c];
       const up = (Bp[1] - A[1]) * (Cp[0] - A[0]) - (Bp[0] - A[0]) * (Cp[1] - A[1]);
-      for (const p of up >= 0 ? [A, Bp, Cp] : [A, Cp, Bp]) P.push(p[0], y, p[1]);
+      for (const p of up >= 0 ? [A, Bp, Cp] : [A, Cp, Bp]) P.push(p[0], heightAt(p[0], p[1]) + y, p[1]);
     }
   }
   if (!P.length) return null;
@@ -67,10 +69,11 @@ function waterMaterial(mood, F, shore) {
   const uniforms = {
     uTime: { value: 0 }, uShore: { value: shore }, uLights: { value: null }, uFrame: { value: new THREE.Vector4(F.x0, F.z0, F.w, F.d) },
     uShallow: { value: new THREE.Color() }, uDeep: { value: new THREE.Color() }, uFoam: { value: new THREE.Color() },
-    uGlint: { value: new THREE.Color() }, uLampColor: { value: new THREE.Color(W.lampColor) }, uLamps: { value: 0 }, uHasLights: { value: 0 }
+    uGlint: { value: new THREE.Color() }, uLampColor: { value: new THREE.Color(W.lampColor) }, uLamps: { value: 0 }, uHasLights: { value: 0 },
+    uReeds: { value: null }, uHasReeds: { value: 0 }, uReedWater: { value: new THREE.Color() }
   };
   const set = (md) => {
-    uniforms.uShallow.value.set(md.waterShallow); uniforms.uDeep.value.set(md.water);
+    uniforms.uShallow.value.set(md.waterShallow); uniforms.uDeep.value.set(md.water); uniforms.uReedWater.value.set(md.waterReeds);
     uniforms.uFoam.value.set(md.waterFoam); uniforms.uGlint.value.set(md.waterGlint); uniforms.uLamps.value = md.lamps * W.lampStrength;
   };
   set(mood);
@@ -80,10 +83,10 @@ function waterMaterial(mood, F, shore) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
 varying vec2 vGround;
-uniform float uTime, uLamps, uHasLights;
-uniform sampler2D uShore, uLights;
+uniform float uTime, uLamps, uHasLights, uHasReeds;
+uniform sampler2D uShore, uLights, uReeds;
 uniform vec4 uFrame;
-uniform vec3 uShallow, uDeep, uFoam, uGlint, uLampColor;
+uniform vec3 uShallow, uDeep, uFoam, uGlint, uLampColor, uReedWater;
 float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
@@ -97,10 +100,14 @@ float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
   float dash = step(0.15, f.x) * step(f.x, 0.5) * step(0.4, f.y) * step(f.y, 0.62);
   float blink = step(0.45, sin(uTime * 1.2 + h * 40.0));
   col = mix(col, uGlint, dash * blink * step(h, 0.05 + 0.1 * depth) * 0.9);
-  // foam: a thin line along the shore that swells and fades
+  // a lake has no surf: only a faint ripple line along open shores
+  float reeds = uHasReeds > 0.5 ? texture2D(uReeds, uv).r : 0.0;
   float band = smoothstep(0.02, 0.05, depth) * (1.0 - smoothstep(0.07, 0.12, depth));
   float swell = 0.5 + 0.5 * sin(uTime * 0.9 - depth * 60.0 + vGround.x * 0.02);
-  col = mix(col, uFoam, band * swell * 0.55);
+  col = mix(col, uFoam, band * swell * 0.25 * (1.0 - reeds));
+  // where reeds grow the shallows are muddy and weedy, in patches
+  float patchy = wHash(floor(vGround / 4.0));
+  col = mix(col, uReedWater, step(0.4, reeds) * step(0.55, patchy + reeds * 0.4));
   diffuseColor.rgb = col;
   // lamplight on the water, broken up by the ripples
   if (uHasLights > 0.5) {
@@ -113,27 +120,106 @@ float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
   return { material: m, uniforms, set };
 }
 
-export function buildGround(world, mood) {
-  const F = world.outer, group = new THREE.Group(), G = CONFIG.ground;
-  const lambert = (color) => new THREE.MeshLambertMaterial({ color });
-  const plane = new THREE.PlaneGeometry(F.w, F.d).rotateX(-Math.PI / 2);
-  const middle = [(F.x0 + F.x1) / 2, (F.z0 + F.z1) / 2];
+// The land, in flat colours like the rest of the picture: the land cover (fields, grass, woods, dry
+// scrub) out of town, paving round the buildings, and a lawn along the lake shore. The hills get
+// their shape from the light alone. Without terrain data, all paving.
+function landMaterial(terrain, masks, F) {
+  if (!terrain.landcover) return tint(new THREE.MeshLambertMaterial(), 'slab');
+  const L = terrain.landcover, m = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const colour = () => ({ value: new THREE.Color() });
+  const uniforms = {
+    uCover: { value: L.texture }, uCoverFrame: { value: new THREE.Vector4(L.x0, L.z0, L.w, L.d) },
+    uTown: { value: masks.town }, uBuilt: { value: masks.built }, uLakeside: { value: masks.lakeside },
+    uFrame: { value: new THREE.Vector4(F.x0, F.z0, F.w, F.d) },
+    uField: colour(), uGrass: colour(), uWoods: colour(), uScrub: colour(), uPaved: colour(), uLawn: colour()
+  };
+  for (const [u, key] of [['uField', 'farm'], ['uGrass', 'grass'], ['uWoods', 'forest'], ['uScrub', 'scrub'], ['uPaved', 'slab'], ['uLawn', 'lawn']]) tint(m, key, uniforms[u]);
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+varying vec2 vGround;
+uniform sampler2D uCover, uTown, uBuilt, uLakeside;
+uniform vec4 uCoverFrame, uFrame;
+uniform vec3 uField, uGrass, uWoods, uScrub, uPaved, uLawn;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+{
+  // the strongest kind of land cover here
+  vec4 k = texture2D(uCover, (vGround - uCoverFrame.xy) / uCoverFrame.zw);
+  vec3 col = uField; float best = k.r;
+  if (k.g > best) { best = k.g; col = uGrass; }
+  if (k.b > best) { best = k.b; col = uWoods; }
+  if (k.a > best) { best = k.a; col = uScrub; }
+  vec2 uv = (vGround - uFrame.xy) / uFrame.zw;
+  // paving round the buildings, a lawn along the lake (but not right by buildings)
+  col = mix(col, uPaved, step(0.5, texture2D(uTown, uv).r));
+  col = mix(col, uLawn, step(0.5, texture2D(uLakeside, uv).r) * (1.0 - step(0.5, texture2D(uBuilt, uv).r)));
+  diffuseColor.rgb = col;
+}`);
+  };
+  return m;
+}
 
-  // the land: one plane under everything, reaching past the map's edge
-  const land = new THREE.Mesh(plane, lambert(G.slab));
-  land.position.set(middle[0], Y.land, middle[1]);
+export function buildGround(world, mood, terrain) {
+  const F = world.outer, B = world.bounds, group = new THREE.Group();
+  const lambert = (key) => tint(new THREE.MeshLambertMaterial(), key);   // coloured by mood
+  const S = CONFIG.terrain;
+  // grids that follow the ground: the whole frame for the land, the map for the area fills
+  const landGrid = groundGrid(terrain, F, S.cell);
+  const mapFrame = { x0: B.x0, z0: B.z0, w: B.w, d: B.d };
+  // a grid just over the given outlines (with a cell to spare), lift metres above the ground
+  const fillGrid = (lift, list) => {
+    if (!list.length) return null;
+    const xs = list.flat().map((p) => p[0]), zs = list.flat().map((p) => p[1]);
+    const x0 = Math.max(mapFrame.x0, Math.min(...xs) - S.cell), x1 = Math.min(mapFrame.x0 + mapFrame.w, Math.max(...xs) + S.cell);
+    const z0 = Math.max(mapFrame.z0, Math.min(...zs) - S.cell), z1 = Math.min(mapFrame.z0 + mapFrame.d, Math.max(...zs) + S.cell);
+    return groundGrid(terrain, { x0, z0, w: x1 - x0, d: z1 - z0 }, S.cell, lift);
+  };
+
+  // the land
+  const W = CONFIG.water, scale = W.mapScale;
+  // buildings grown by r metres (outline and a wide pen), softened by blur cells
+  const aroundBuildings = (r, blur = 1) => softMap(F, scale, (g, X, Z) => {
+    g.lineWidth = (2 * r) / scale; g.lineJoin = 'round';
+    for (const b of world.buildings) {
+      g.beginPath();
+      b.pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))));
+      g.closePath(); g.fill(); g.stroke();
+    }
+  }, blur);
+  const lakeOutline = (g, X, Z) => {
+    g.beginPath();
+    for (const pts of world.water) { pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.closePath(); }
+  };
+  const masks = terrain.landcover ? {
+    // a wide blur: only where buildings stand close together is it strong enough to pave the ground
+    town: aroundBuildings(S.townGround, S.townBlur),
+    built: aroundBuildings(S.lawnClear),
+    lakeside: softMap(F, scale, (g, X, Z) => { g.lineWidth = (2 * S.lakeside) / scale; lakeOutline(g, X, Z); g.stroke(); }, 1)
+  } : null;
+  const landMat = landMaterial(terrain, masks, F);
+  // the land is not drawn inside the lake outline (stencil bit 1, see area()), so the shore is the
+  // mapped shoreline, not wherever the ground's triangles happen to cross the water level
+  Object.assign(landMat, {
+    stencilWrite: true, stencilWriteMask: 0, stencilRef: 1, stencilFuncMask: 1, stencilFunc: THREE.NotEqualStencilFunc,
+    stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp
+  });
+  const land = new THREE.Mesh(landGrid, landMat);
+  land.renderOrder = -8;                               // after the stencil marks are made
   group.add(land);
 
   // Areas are not triangulated: the lake and the woods have long, twisted outlines that break the
   // triangulation. Each outline is drawn as a fan of triangles from its first corner that only flips
-  // one stencil bit, so every point inside ends up flipped an odd number of times. Then one plane
-  // over the frame is drawn in that area's colour only where its bit is set. Each kind of area has
-  // its own bit, so they never disturb one another.
-  function area(list, y, material, bit) {
+  // one stencil bit, so every point inside ends up flipped an odd number of times. Then a grid that
+  // follows the ground is drawn in that area's colour only where its bit is set. Each kind of area
+  // has its own bit, so they never disturb one another.
+  function area(list, geometry, material, bit) {
+    if (!geometry) return;
     const fan = [];
     for (const pts of list) {
       const [x0, z0] = pts[0];
-      for (let i = 1; i < pts.length - 1; i++) fan.push(x0, y, z0, pts[i][0], y, pts[i][1], pts[i + 1][0], y, pts[i + 1][1]);
+      for (let i = 1; i < pts.length - 1; i++) fan.push(x0, 0, z0, pts[i][0], 0, pts[i][1], pts[i + 1][0], 0, pts[i + 1][1]);
     }
     if (!fan.length) return;
     const fg = new THREE.BufferGeometry();
@@ -148,31 +234,35 @@ export function buildGround(world, mood) {
       stencilWrite: true, stencilWriteMask: 0, stencilRef: bit, stencilFuncMask: bit, stencilFunc: THREE.EqualStencilFunc,
       stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp
     });
-    const fill = new THREE.Mesh(plane, material);
-    fill.position.set(middle[0], y, middle[1]);
+    const fill = new THREE.Mesh(geometry, material);
     fill.renderOrder = -9;
     group.add(marks, fill);
   }
   const kind = (...k) => world.green.filter((g) => k.includes(g.kind)).map((g) => g.pts);
-  area(world.residential, Y.residential, lambert(G.residential), 128);
-  area(kind('farm'), Y.green - 0.015, lambert(G.farm), 64);
-  area(kind('scrub'), Y.green - 0.01, lambert(G.scrub), 4);
-  area(kind('grass'), Y.green - 0.005, lambert(G.grass), 8);
-  area(kind('forest'), Y.green, lambert(G.forest), 2);
-  area(kind('park', 'garden'), Y.green + 0.002, lambert(G.park), 16);
-  area([...kind('pitch'), ...world.parking], Y.parking, lambert(G.parking), 32);   // pitches are drawn again on top, below
+  if (!terrain.landcover) {
+    // no land cover map: woods, scrub, grass and fields from OpenStreetMap
+    const flatFrame = (lift) => groundGrid(terrain, F, S.cell, lift);
+    area(world.residential, flatFrame(Y.residential), lambert('residential'), 128);
+    area(kind('farm'), flatFrame(Y.green - 0.015), lambert('farm'), 64);
+    area(kind('scrub'), flatFrame(Y.green - 0.01), lambert('scrub'), 8);
+    area(kind('grass'), flatFrame(Y.green - 0.005), lambert('grass'), 2);
+  } else {
+    // lawns mapped in town show through the paving
+    area(kind('grass'), fillGrid(Y.green - 0.005, kind('grass')), lambert('lawn'), 2);
+  }
+  // in town, parks, pitches and car parks keep their own colours
+  area(kind('park', 'garden'), fillGrid(Y.green + 0.002, kind('park', 'garden')), lambert('park'), 16);
+  area(kind('pitch'), fillGrid(Y.parking + 0.005, kind('pitch')), lambert('pitch'), 4);
+  area(world.parking, fillGrid(Y.parking, world.parking), lambert('parking'), 32);
 
   // the lake, with its shore map
-  const W = CONFIG.water;
   const shore = softMap(F, W.mapScale, (g, X, Z) => {
     g.beginPath();
     for (const pts of world.water) { pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.closePath(); }
     g.fill('evenodd');
   }, W.shoreBlur);
   const water = waterMaterial(mood, F, shore);
-  area(world.water, Y.water, water.material, 1);
-  const pitch = polygons(kind('pitch'), Y.parking + 0.005);
-  if (pitch) group.add(new THREE.Mesh(pitch, lambert('#3f7a46')));
+  area(world.water, new THREE.PlaneGeometry(F.w, F.d).rotateX(-Math.PI / 2).translate((F.x0 + F.x1) / 2, Y.water, (F.z0 + F.z1) / 2), water.material, 1);
 
   // streams and channels as thin strips of the same water
   const ww = [];
@@ -181,8 +271,8 @@ export function buildGround(world, mood) {
     const nx = (-(bz - az) / len) * h, nz = ((bx - ax) / len) * h;
     ww.push([[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz]]);
   }
-  const streams = polygons(ww, Y.stream);
-  if (streams) group.add(new THREE.Mesh(streams, lambert(mood.water)));
+  const streams = polygons(ww, Y.stream, terrain.heightAt);
+  if (streams) group.add(new THREE.Mesh(streams, lambert('stream')));
 
   return {
     group,
@@ -194,6 +284,16 @@ export function buildGround(world, mood) {
         for (const l of lamps) { g.beginPath(); g.arc(X(l.x), Z(l.z), W.lampRadius / W.mapScale, 0, Math.PI * 2); g.fill(); }
       }, W.lampBlur);
       water.uniforms.uHasLights.value = 1;
+    },
+    // Where reeds grow along the shore (lines of the shore, from shore.js): the water there turns
+    // to a muddy, weedy green.
+    setReeds(lines) {
+      if (!lines.length) return;
+      water.uniforms.uReeds.value = softMap(F, W.mapScale, (g, X, Z) => {
+        g.lineWidth = (2 * CONFIG.shore.reedWater) / W.mapScale; g.lineCap = 'round';
+        for (const pts of lines) { g.beginPath(); pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z)))); g.stroke(); }
+      }, 1);
+      water.uniforms.uHasReeds.value = 1;
     },
     setMood(m) { water.set(m); }
   };

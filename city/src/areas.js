@@ -25,7 +25,7 @@ export function wanted(tags = {}) {
     ['water', 'coastline', 'tree', 'wood', 'scrub', 'heath', 'grassland'].includes(tags.natural) ||
     ['grass', 'forest', 'residential', 'meadow', 'farmland', 'orchard', 'vineyard'].includes(tags.landuse) ||
     ['park', 'garden', 'pitch'].includes(tags.leisure) ||
-    tags.amenity === 'parking'
+    tags.amenity === 'parking' || tags.man_made === 'pier'
   );
 }
 

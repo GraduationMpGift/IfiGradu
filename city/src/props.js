@@ -5,12 +5,13 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng, pick } from './random.js';
+import { tint } from './tints.js';
 import { pointInPolygon, distToSegment, signedArea } from './project.js';
 
 const tmp = new THREE.Object3D(), col = new THREE.Color();
 
 // One InstancedMesh per tile of the map; returns a group of them (or null when there is nothing).
-function instanced(geo, mat, items, place, color) {
+export function instanced(geo, mat, items, place, color) {
   if (!items.length) return null;
   const T = CONFIG.props.tile, tiles = new Map();
   items.forEach((it, i) => {
@@ -43,7 +44,8 @@ function glowTexture() {
   return t;
 }
 
-export function buildProps(world, roads, roofSpots, mood) {
+export function buildProps(world, roads, roofSpots, mood, terrain, shore = { trees: [], lamps: [], walks: [] }) {
+  const G = terrain.heightAt;
   const P = CONFIG.props, group = new THREE.Group(), r = rng(1234);
 
   // ---- what is already taken: buildings and all roads ----
@@ -55,7 +57,7 @@ export function buildProps(world, roads, roofSpots, mood) {
   }
   for (const rd of world.roads) for (let i = 0; i < rd.pts.length - 1; i++) {
     const [ax, az] = rd.pts[i], [bx, bz] = rd.pts[i + 1], pad = rd.width / 2 + 3;
-    const seg = { ax, az, bx, bz, w: rd.width + (rd.sidewalk ? CONFIG.roads.sidewalk * 2 : 0) };
+    const seg = { ax, az, bx, bz, w: rd.width + (rd.sidewalk ? rd.walk * 2 : 0) };
     cells(Math.min(ax, bx) - pad, Math.min(az, bz) - pad, Math.max(ax, bx) + pad, Math.max(az, bz) + pad, (k) => { if (!sgrid.has(k)) sgrid.set(k, []); sgrid.get(k).push(seg); });
   }
   const at = (x, z) => Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
@@ -96,13 +98,13 @@ export function buildProps(world, roads, roofSpots, mood) {
   }
 
   // ---- trees: parks, woods, along primary roads, single mapped trees; bushes on scrub ----
-  const trees = [], bushes = [];
+  const trees = [], woods = [], bushes = [];   // town trees; trees of the woods and scrub (only drawn up close)
   const per = { park: P.parkTreeArea, garden: P.parkTreeArea, grass: P.parkTreeArea * 3, forest: P.woodTreeArea, scrub: P.scrubBushArea };
   // parks first, so the town's trees are never squeezed out by the size of the woods
   const order = ['park', 'garden', 'grass', 'forest', 'scrub'];
   const B = world.bounds, inMap = (x, z) => x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1;
   for (const g of world.green.filter((g) => per[g.kind]).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {
-    const list = g.kind === 'scrub' ? bushes : trees;
+    const list = g.kind === 'scrub' ? bushes : g.kind === 'forest' ? woods : trees;
     const area = Math.abs(signedArea(g.pts));
     const want = Math.floor(area / per[g.kind]);
     const xs = g.pts.map((p) => p[0]), zs = g.pts.map((p) => p[1]);
@@ -116,48 +118,57 @@ export function buildProps(world, roads, roofSpots, mood) {
   trees.push(...lotTrees);
   for (const t of roads.roadTrees) if (!inBuilding(t.x, t.z) && trees.length < P.maxTrees) trees.push({ x: t.x, z: t.z, s: 0.75 + r() * 0.3 });
   for (const [x, z] of world.trees) trees.push({ x, z, s: 1.1 });
-  const greens = ['#1f4430', '#2e5c3c', '#44784b', '#143023', '#2e5c3c'];
-  const leaf = new THREE.MeshLambertMaterial({ color: '#ffffff' }), crownGeo = new THREE.IcosahedronGeometry(1.7, 0);
-  const trunk = instanced(new THREE.CylinderGeometry(0.15, 0.22, 1.8, 4, 1, true), new THREE.MeshLambertMaterial({ color: '#3a2614' }), trees,
-    (t, o) => { o.position.set(t.x, 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
+  for (const t of shore.trees) if (free(t.x, t.z) && trees.length < P.maxTrees) trees.push(t);   // the lakeside
+  const greens = ['#3a6a40', '#4f7f46', '#5e8c4a', '#2f5a35', '#46743f'];
+  const leaf = tint(new THREE.MeshLambertMaterial(), 'leaf'), crownGeo = new THREE.IcosahedronGeometry(1.7, 0);
+  const trunkGeo = new THREE.CylinderGeometry(0.15, 0.22, 1.8, 4, 1, true), bark = new THREE.MeshLambertMaterial({ color: '#3a2614' });
+  const trunk = instanced(trunkGeo, bark, trees,
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
   const crown = instanced(crownGeo, leaf, trees,
-    (t, o) => { o.position.set(t.x, 3.0 * t.s, t.z); o.scale.set(t.s, t.s * 1.1, t.s); o.rotation.y = t.x * 3.1; }, () => pick(greens, r()));
-  const scrubGreens = ['#2b3b24', '#1f4430', '#3a4a2a'];
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 3.0 * t.s, t.z); o.scale.set(t.s, t.s * 1.1, t.s); o.rotation.y = t.x * 3.1; }, () => pick(greens, r()));
+  const scrubGreens = ['#4a5a32', '#3a6a40', '#5a6a3a'];
   const bush = instanced(crownGeo, leaf, bushes,
-    (t, o) => { o.position.set(t.x, 0.7 * t.s, t.z); o.scale.set(t.s * 0.75, t.s * 0.5, t.s * 0.75); o.rotation.y = t.z * 2.3; }, () => pick(scrubGreens, r()));
-  for (const m of [trunk, crown, bush]) if (m) group.add(m);
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 0.7 * t.s, t.z); o.scale.set(t.s * 0.75, t.s * 0.5, t.s * 0.75); o.rotation.y = t.z * 2.3; }, () => pick(scrubGreens, r()));
+  // the woods: far out the land colours already show them, and single trees become dark specks
+  const woodTrunk = instanced(trunkGeo, bark, woods,
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
+  const woodCrown = instanced(crownGeo, leaf, woods,
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 3.0 * t.s, t.z); o.scale.set(t.s, t.s * 1.1, t.s); o.rotation.y = t.x * 3.1; }, () => pick(greens, r()));
+  const wild = [woodTrunk, woodCrown, bush].filter(Boolean);
+  for (const m of [trunk, crown, ...wild]) if (m) group.add(m);
 
   // ---- streetlamps: pole, arm, lamp head, glow and a pool of light ----
-  const lamps = roads.lamps.filter((l) => !inBuilding(l.x, l.z) && nearBuilding(l.x, l.z, P.lampReach)).slice(0, P.maxLamps);
+  const lamps = shore.lamps.filter((l) => !inBuilding(l.x, l.z))                 // the lakeside promenade
+    .concat(roads.lamps.filter((l) => !inBuilding(l.x, l.z) && nearBuilding(l.x, l.z, P.lampReach))).slice(0, P.maxLamps);
   const H = 5.2, reach = 0.9;
   const head = new THREE.MeshBasicMaterial({ color: '#fff7e6' });
   const parts = [
-    instanced(new THREE.BoxGeometry(0.16, H, 0.16), new THREE.MeshLambertMaterial({ color: '#2c303b' }), lamps, (l, o) => o.position.set(l.x, H / 2, l.z)),
-    instanced(new THREE.BoxGeometry(0.1, 0.1, 1), new THREE.MeshLambertMaterial({ color: '#2c303b' }), lamps,
-      (l, o) => { o.position.set(l.x + l.face[0] * reach / 2, H, l.z + l.face[1] * reach / 2); o.rotation.y = Math.atan2(l.face[0], l.face[1]); }),
+    instanced(new THREE.BoxGeometry(0.16, H, 0.16), tint(new THREE.MeshLambertMaterial(), 'pole'), lamps, (l, o) => o.position.set(l.x, G(l.x, l.z) + H / 2, l.z)),
+    instanced(new THREE.BoxGeometry(0.1, 0.1, 1), tint(new THREE.MeshLambertMaterial(), 'pole'), lamps,
+      (l, o) => { o.position.set(l.x + l.face[0] * reach / 2, G(l.x, l.z) + H, l.z + l.face[1] * reach / 2); o.rotation.y = Math.atan2(l.face[0], l.face[1]); }),
     instanced(new THREE.BoxGeometry(0.45, 0.18, 0.55), head, lamps,
-      (l, o) => { o.position.set(l.x + l.face[0] * reach, H - 0.1, l.z + l.face[1] * reach); o.rotation.y = Math.atan2(l.face[0], l.face[1]); })
+      (l, o) => { o.position.set(l.x + l.face[0] * reach, G(l.x, l.z) + H - 0.1, l.z + l.face[1] * reach); o.rotation.y = Math.atan2(l.face[0], l.face[1]); })
   ];
   for (const m of parts) if (m) group.add(m);
   const glowTex = glowTexture();
   const gp = new Float32Array(lamps.length * 3);
-  lamps.forEach((l, i) => gp.set([l.x + l.face[0] * reach, H - 0.3, l.z + l.face[1] * reach], i * 3));
+  lamps.forEach((l, i) => gp.set([l.x + l.face[0] * reach, G(l.x, l.z) + H - 0.3, l.z + l.face[1] * reach], i * 3));
   const glowGeo = new THREE.BufferGeometry(); glowGeo.setAttribute('position', new THREE.BufferAttribute(gp, 3));
   const glowMat = new THREE.PointsMaterial({ map: glowTex, color: '#ffd890', size: 9, sizeAttenuation: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   const glow = new THREE.Points(glowGeo, glowMat);
   const poolMat = new THREE.MeshBasicMaterial({ map: glowTex, color: '#ffcf80', transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending });
   const pools = instanced(new THREE.PlaneGeometry(10, 10).rotateX(-Math.PI / 2), poolMat, lamps,
-    (l, o) => o.position.set(l.x + l.face[0] * 1.6, 0.16, l.z + l.face[1] * 1.6));
+    (l, o) => { const x = l.x + l.face[0] * 1.6, z = l.z + l.face[1] * 1.6; o.position.set(x, G(x, z) + 0.4, z); });
   if (lamps.length) group.add(glow);
   if (pools) group.add(pools);
 
   // ---- rooftop units: air conditioners, water tanks, antennas ----
   const ac = roofSpots.filter((s) => s.r < 0.5), tank = roofSpots.filter((s) => s.r >= 0.5 && s.r < 0.8), mast = roofSpots.filter((s) => s.r >= 0.8);
   const roofParts = [
-    instanced(new THREE.BoxGeometry(1.2, 0.8, 0.9), new THREE.MeshLambertMaterial({ color: '#bccbe2' }), ac, (s, o) => { o.position.set(s.x, s.y + 0.4, s.z); o.rotation.y = s.r * 20; }),
-    instanced(new THREE.CylinderGeometry(0.6, 0.6, 1.4, 8), new THREE.MeshLambertMaterial({ color: '#e8ecf5' }), tank, (s, o) => o.position.set(s.x, s.y + 0.7, s.z)),
-    instanced(new THREE.BoxGeometry(0.08, 3, 0.08), new THREE.MeshLambertMaterial({ color: '#50566a' }), mast, (s, o) => o.position.set(s.x, s.y + 1.5, s.z)),
-    instanced(new THREE.BoxGeometry(1.2, 0.06, 0.06), new THREE.MeshLambertMaterial({ color: '#50566a' }), mast, (s, o) => { o.position.set(s.x, s.y + 2.6, s.z); o.rotation.y = s.r * 30; })
+    instanced(new THREE.BoxGeometry(1.2, 0.8, 0.9), tint(new THREE.MeshLambertMaterial(), 'acUnit'), ac, (s, o) => { o.position.set(s.x, s.y + 0.4, s.z); o.rotation.y = s.r * 20; }),
+    instanced(new THREE.CylinderGeometry(0.6, 0.6, 1.4, 8), tint(new THREE.MeshLambertMaterial(), 'tank'), tank, (s, o) => o.position.set(s.x, s.y + 0.7, s.z)),
+    instanced(new THREE.BoxGeometry(0.08, 3, 0.08), tint(new THREE.MeshLambertMaterial(), 'mast'), mast, (s, o) => o.position.set(s.x, s.y + 1.5, s.z)),
+    instanced(new THREE.BoxGeometry(1.2, 0.06, 0.06), tint(new THREE.MeshLambertMaterial(), 'mast'), mast, (s, o) => { o.position.set(s.x, s.y + 2.6, s.z); o.rotation.y = s.r * 30; })
   ];
   for (const m of roofParts) if (m) group.add(m);
 
@@ -185,20 +196,23 @@ export function buildProps(world, roads, roofSpots, mood) {
   cars.length = Math.min(cars.length, P.maxCars);
   const carColor = cars.map(() => pick(CONFIG.cars, r()));
   const body = instanced(new THREE.BoxGeometry(1.8, 0.8, 4.2), new THREE.MeshLambertMaterial({ color: '#ffffff' }), cars,
-    (c, o) => { o.position.set(c.x, 0.55, c.z); o.rotation.y = c.rot; }, (c, i) => carColor[i]);
-  const cabin = instanced(new THREE.BoxGeometry(1.6, 0.6, 2.2), new THREE.MeshLambertMaterial({ color: '#1c2a4a' }), cars,
-    (c, o) => { o.position.set(c.x, 1.25, c.z); o.rotation.y = c.rot; });
+    (c, o) => { o.position.set(c.x, G(c.x, c.z) + 0.55, c.z); o.rotation.y = c.rot; }, (c, i) => carColor[i]);
+  const cabin = instanced(new THREE.BoxGeometry(1.6, 0.6, 2.2), tint(new THREE.MeshLambertMaterial(), 'cabin'), cars,
+    (c, o) => { o.position.set(c.x, G(c.x, c.z) + 1.25, c.z); o.rotation.y = c.rot; });
   for (const m of [body, cabin]) if (m) group.add(m);
 
-  // ---- pedestrians on the sidewalks ----
-  const lines = roads.walks.map((pts) => {
+  // ---- pedestrians on the sidewalks, and more strolling along the lakeside promenade ----
+  const line = (pts) => {
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
     return { pts, cum, len: cum[cum.length - 1] };
-  }).filter((l) => l.len > 15);
+  };
+  const lines = roads.walks.map(line).filter((l) => l.len > 15), prom = shore.walks.map(line).filter((l) => l.len > 15);
+  const promLen = prom.reduce((n, l) => n + l.len, 0);
+  const onPromenade = () => { let s = r() * promLen; for (const l of prom) { if (s < l.len) return l; s -= l.len; } return prom[prom.length - 1]; };
   const people = [];
-  for (let i = 0; i < P.pedestrians && lines.length; i++) {
-    const line = lines[Math.floor(r() * lines.length)];
+  for (let i = 0; i < P.pedestrians + (prom.length ? P.strollers : 0) && (lines.length || prom.length); i++) {
+    const line = i >= P.pedestrians || !lines.length ? onPromenade() : lines[Math.floor(r() * lines.length)];
     people.push({ line, s: r() * line.len, v: (1.1 + r() * 0.5) * (r() < 0.5 ? -1 : 1), color: pick(CONFIG.people, r()), x: 0, z: 0 });
   }
   const walkers = people.length ? new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 1.7, 0.5).translate(0, 0.85 + 0.12, 0), new THREE.MeshLambertMaterial({ color: '#ffffff' }), people.length) : null;
@@ -216,7 +230,8 @@ export function buildProps(world, roads, roofSpots, mood) {
       let k = 1;
       while (k < cum.length - 1 && cum[k] < p.s) k++;
       const t = (p.s - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1);
-      tmp.position.set(pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * t, 0, pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * t);
+      const px = pts[k - 1][0] + (pts[k][0] - pts[k - 1][0]) * t, pz = pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * t;
+      tmp.position.set(px, G(px, pz) + 0.25, pz);         // on top of the paving
       tmp.rotation.set(0, 0, 0); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
       walkers.setMatrixAt(i, tmp.matrix);
     });
@@ -225,7 +240,7 @@ export function buildProps(world, roads, roofSpots, mood) {
   placePeople(0);
 
   let lampsOn = true, lampPoolsOn = true;
-  const counts = { trees: trees.length + bushes.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
+  const counts = { trees: trees.length + woods.length + bushes.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
   return {
     group, counts, lamps,
     update(dt) { if (walkers?.visible) placePeople(dt); },
@@ -237,6 +252,7 @@ export function buildProps(world, roads, roofSpots, mood) {
       if (walkers) walkers.visible = ppm >= D.people;
       for (const m of [body, cabin]) if (m) m.visible = ppm >= D.cars;
       for (const m of roofParts) if (m) m.visible = ppm >= D.roofProps;
+      for (const m of wild) m.visible = ppm >= D.woods;
       lampPoolsOn = ppm >= D.lampPools;
       if (pools) pools.visible = lampPoolsOn && lampsOn;
     },

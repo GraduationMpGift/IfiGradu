@@ -117,7 +117,7 @@ export const roadKind = (h) => (h ?? '').replace(/_link$/, '');
 export const isCarRoad = (h) => CAR.has(roadKind(h));
 
 export function toFeatures(data) {
-  const f = { buildings: [], roads: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [] };
+  const f = { buildings: [], roads: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [], piers: [] };
   for (const e of data.elements ?? []) {
     const t = e.tags ?? {};
     if (!wanted(t) || FIXES.remove.has(e.id)) continue;
@@ -129,6 +129,11 @@ export function toFeatures(data) {
     }
     const shapes = e.type === 'way' ? [e.geometry.filter(Boolean)] : rings(e.members ?? []);
     const closed = (g) => g.length >= 4 && g[0].lat === g[g.length - 1].lat && g[0].lon === g[g.length - 1].lon;
+    // piers and landing stages: concrete platforms over the water (or floating ones)
+    if (t.man_made === 'pier') {
+      for (const g of shapes) if (g.length > 1) f.piers.push({ id: e.id, line: g, area: closed(g), width: parseFloat(t.width) || 3, floating: t.floating === 'yes' });
+      continue;
+    }
     if (t.building && t.building !== 'no' && !t['building:part']) {
       for (const g of shapes) if (closed(g) || e.type === 'relation') f.buildings.push({ id: e.id, ring: g, tags: t });
     } else if (t.highway && e.type === 'way') {

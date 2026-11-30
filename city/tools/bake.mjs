@@ -22,7 +22,7 @@ const ms = existsSync(msPath) ? JSON.parse(readFileSync(msPath, 'utf8')).feature
 mkdirSync(new URL('../public/data/', import.meta.url), { recursive: true });
 
 // tags the map uses; everything else (translations, phone numbers, websites) stays out
-const KEEP = /^(building|height|building:levels|building:part|highway|service|area|sidewalk|oneway|lanes|junction|natural|water|waterway|landuse|leisure|amenity|theatre:type|name|tourism|historic|shop|cuisine|source)$/;
+const KEEP = /^(building|height|building:levels|building:part|highway|service|tunnel|covered|layer|area|sidewalk|oneway|lanes|junction|natural|water|waterway|landuse|leisure|amenity|theatre:type|man_made|floating|width|name|tourism|historic|shop|cuisine|source)$/;
 const slim = (tags = {}) => Object.fromEntries(Object.entries(tags).filter(([k]) => KEEP.test(k)));
 const ll = (p) => (p ? { lat: +p.lat.toFixed(6), lon: +p.lon.toFixed(6) } : null);
 const MARGIN = 0.0006;                               // about 50 m: streets and buildings just outside still show
@@ -73,7 +73,32 @@ for (const [id, area] of Object.entries(AREAS)) {
         const k = cx + ',' + cy; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i);
       }
   });
-  let added = 0;
+  // Streets, to reject Microsoft outlines that a street runs through: in narrow streets the machine
+  // tracing often merges a row of houses and the lane between them into one blob.
+  const SCELL = 0.001, streets = new Map();
+  for (const e of elements) {
+    if (e.type !== 'way' || !e.tags.highway || e.tags.tunnel || e.tags.covered) continue;
+    const g = e.geometry.filter(Boolean);
+    for (let i = 0; i < g.length - 1; i++) {
+      const a = g[i], b = g[i + 1], n = Math.max(1, Math.ceil(Math.hypot((b.lon - a.lon) * 84625, (b.lat - a.lat) * 111320)));
+      for (let k = 0; k <= n; k++) {          // a point every metre
+        const lon = a.lon + ((b.lon - a.lon) * k) / n, lat = a.lat + ((b.lat - a.lat) * k) / n;
+        const key = Math.floor(lon / SCELL) + ',' + Math.floor(lat / SCELL);
+        if (!streets.has(key)) streets.set(key, []);
+        streets.get(key).push([lon, lat]);
+      }
+    }
+  }
+  const crossedByStreet = (ring) => {
+    const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
+    let inside_ = 0;
+    for (let cx = Math.floor(Math.min(...xs) / SCELL); cx <= Math.floor(Math.max(...xs) / SCELL); cx++)
+      for (let cy = Math.floor(Math.min(...ys) / SCELL); cy <= Math.floor(Math.max(...ys) / SCELL); cy++)
+        for (const [lon, lat] of streets.get(cx + ',' + cy) ?? []) if (inside(lon, lat, ring) && ++inside_ >= 2) return true;
+    return false;
+  };
+
+  let added = 0, onStreet = 0;
   for (const f of ms) {
     const ring = f.geometry.coordinates[0];
     if (!ring.some(([lon, lat]) => near({ lon, lat }, MARGIN))) continue;
@@ -86,6 +111,7 @@ for (const [id, area] of Object.entries(AREAS)) {
       return inside(cx, cy, o) || inside(ox, oy, ring) || ring.some(([lon, lat]) => inside(lon, lat, o));
     });
     if (clash) continue;
+    if (crossedByStreet(ring)) { onStreet++; continue; }
     // a stable id from the position, and floors from the size: small houses 1-2, bigger blocks 2-4
     const key = Math.round(cx * 1e6) * 31 + Math.round(cy * 1e6);
     const r = seeded(key);
@@ -110,5 +136,5 @@ for (const [id, area] of Object.entries(AREAS)) {
   writeFileSync(new URL(`../public/data/${id}.json`, import.meta.url), text);
   const count = (f) => elements.filter(f).length;
   console.log(`${id} (${area.squares}): ${elements.length} elements, ${count((e) => e.tags?.building && e.tags.source !== 'microsoft')} OpenStreetMap buildings ` +
-    `+ ${added} from Microsoft, ${count((e) => e.tags?.highway && e.type === 'way')} streets and paths, ${(text.length / 1024).toFixed(0)} KB`);
+    `+ ${added} from Microsoft (${onStreet} left out: a street runs through them), ${count((e) => e.tags?.highway && e.type === 'way')} streets and paths, ${(text.length / 1024).toFixed(0)} KB`);
 }

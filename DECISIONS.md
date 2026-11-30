@@ -64,6 +64,58 @@ find, each shown as a polaroid with a short description underneath.
 | The open-air theatre in the Ολυμπιακής Φλόγας park was a block. | Anything tagged `theatre:type=amphi` is drawn as **tiers of seats round a stage**, open on one side, sized from its outline. No trees inside it. | It is a mini theatre, not a building. |
 | Whole neighbourhoods had almost no buildings (ΛΥΒ, Νταηλάκη). | **Microsoft Global ML Building Footprints** (ODbL, `reference/msbuildings/`) fill the gaps: an outline is added only where OpenStreetMap has none, with 1–4 floors from its size. 1,984 buildings added (about 3,000 in all). The page credits Microsoft. | OpenStreetMap has only 15 buildings in Νταηλάκη against 490 in the old town; nobody has mapped them. |
 
+## Alignment (2026-11-30)
+
+| Question / problem | Decision | Why |
+|---|---|---|
+| Rebuild the whole map from Microsoft's data? | **No.** Microsoft has only building outlines (no streets, lake, parks, names or heights). OpenStreetMap stays the base; Microsoft only fills buildings OpenStreetMap lacks. | Measured on 1,051 buildings in both sources: no shift between them (median 0.2 m), so Microsoft would not align anything better. |
+| Streets ran through buildings (4.3 km of street centre lines inside buildings). | The bake **leaves out any Microsoft outline that a street runs through** (479 of them; 1,505 kept). | In narrow streets the machine tracing merges a row of houses and the lane between them into one blob. Down to 40 m, mostly mapped archways. |
+| Roads and sidewalks ran under walls (about 20% of residential, tertiary and primary street edges). | **Streets are fitted to the room between their buildings** (`fitStreets` in `project.js`): each street is cut into 40 m sections; each section's room is twice the distance to the nearer wall, at its second-narrowest point; sidewalks shrink, then go, then the road narrows to a minimum for its kind (old-town lanes down to 2.8 m). | The spec's fixed widths (residential 7 m + 2 × 2.4 m sidewalk) are far wider than Kastoria's streets, and OpenStreetMap's street lines are often not centred between the houses. Down to about 5%, mostly at corners. |
+
+## Day colours (2026-11-30)
+
+| Problem | Decision | Why |
+|---|---|---|
+| Day mode was grey-blue and colourless. | **Every surface has a day and a night colour** (`CONFIG.surfaces`, switched by `src/tints.js`), and a **new day palette taken from the aerial view of Kastoria**: terracotta roofs (some grey concrete), sand and plaster, olive-brown dry hills, greens, the teal lake, light grey streets. The map fades into a warm haze by day. | Only the lights used to change, so surfaces kept their night colours and snapped to a grey-blue palette. |
+| Fading teal water into the haze made coloured stripes. | The edge fade is now a **dither between two colours**: each pixel is either its own colour or the background, with more background further out (Bayer pattern). | Mixing first made every palette colour in between appear as a ring. |
+| Zoomed far out, outlines turned the town into a dark mass. | Outlines get lighter the further out you zoom. | |
+
+## Satellite colours and real terrain (2026-11-30)
+
+| Problem / question | Decision | Why |
+|---|---|---|
+| Greens, coastline and mountains did not look like Kastoria. | *(Replaced the same day, see the next section: the picture is now only used to work out the land cover.)* **Satellite colours from Sentinel-2 cloudless 2024 (EOX)**, not Google: the ground shows the real greens, dry hills and fields. Near buildings the ground turns to plain paving (the satellite shows blurred roofs there). The flat colours for woods, scrub, grass and fields are gone; parks, pitches and car parks keep theirs. | Google's terms forbid copying its imagery; Sentinel-2 cloudless is free (CC BY-NC-SA 4.0, non-commercial, fine for a gift). |
+| The map was flat. | **Real heights from the Copernicus DEM GLO-30**, smoothed (it includes roofs and trees), on a 25 m grid; the lake's level is 0. Every road vertex, building, tree, lamp, car and pedestrian sits on the ground; buildings stand on the lowest ground under them. | Kastoria is hilly: the old town rises from the shore, the peninsula hill and the mountains round the lake. |
+| Roads sank into hills; the shore had teeth. | Heights are worked out on the same triangles the ground is drawn with, roads float 35 cm above it, and the land is not drawn inside the mapped lake outline (stencil). | Interpolation and drawn triangles disagreed on slopes; ground triangles crossed the water level at angles. |
+| Trees on the hills became dark specks far out; the frame grew to 1.3M triangles. | Woodland trees and bushes are drawn only from zoom 0.75 up; road joints only at real bends; park, pitch and car-park fills only over their own area. | Whole view back to about 640k triangles. |
+
+## Painted land and a real shore (2026-11-30)
+
+The user liked the heights but not the satellite photo pasted over the ground, and found the
+shore ruined. Reference: aerial and street photos of Μεγ. Αλεξάνδρου and Λεωφ. Κύκνων.
+
+| Problem | Decision | Why |
+|---|---|---|
+| By day and night the ground looked like a pasted satellite photo. | **The satellite picture is no longer shown.** `npm run terrain` sorts its colours into four kinds of land cover (fields and bare ground, grass, woods, dry scrub) on an 8 m grid, tidies away specks, and writes `public/data/landcover.png` (no more `satellite.jpg`). The ground shader shows each kind in a flat colour from the mood's palette, with smooth curved edges between kinds. The hills keep their shape from the light. OpenStreetMap's woods win over the satellite's colours. | It keeps the real places of the greens, woods and dry hills, but in the same flat pixel-art colours as everything else, and night is simply the night colours. The peninsula's woods look grey from space; OpenStreetMap has them as woods. |
+| Every lone house in the fields stood in a round tan patch. | Paving only where buildings stand close together (buildings grown 25 m, then widely blurred). | Paving is for town; a house in the fields stays in the fields. |
+| A dark ditch ran along the whole shore, and a band of "woods" round the lake. | The lake's grid points sit at the bank height (0.6 m) instead of 3 m under water, so no ground triangle dips below the water outside the shore. Land cover next to the lake is taken from further inland. | The ditch was the ground sloping down to the lowered lake bed; the band was the shore mixing with dark water in the satellite. |
+| The shore was bare tan ground. | **A real lakeside** (`src/shore.js`): a **lawn** 55 m deep along the lake (not right by buildings), **trees** in a row along the water and some further back, a **low bank**, a **stone quay** with paving along the top wherever a car road runs within 14 m of the water (about 9 km), and **reed beds** standing in the water along the rest, in patches (wide and narrow, with a ragged top), with **muddy, weedy water** round them. A lake has no surf: the foam line is now faint, and gone by the reeds. | Like Μεγ. Αλεξάνδρου (quay, promenade, trees) and Λεωφ. Κύκνων (lawn, trees, reeds, muddy shallows) in the photos. OpenStreetMap maps only four reed beds, so they are placed by rule. |
+
+## Lakeside promenade (2026-11-30)
+
+| Problem | Decision | Why |
+|---|---|---|
+| The lakeside needed a pedestrian zone. | **A paved promenade** (`src/shore.js`, `CONFIG.shore.promenade`): 4 m wide, about 10 m in from the water through the lawn, right behind the stone edge at quays, coming closer to the water where the lawn is narrow, and kept clear of roads, buildings and car parks. It runs along the shore wherever a building is within 220 m (about 8 km). Lamps every 20 m on its lake side (their light also falls on the water at night), benches facing the lake, the row of trees beside it, and **300 more people strolling** along it. | The lakeside in Kastoria is a lawn with a walk along it; it should look pretty and lived in. |
+| The narrow lakeside on Μεγ. Αλεξάνδρου looked as if it went downhill into the lake. | **The lakeside is level:** the ground is held at bank height up to 35 m from the water, then rises smoothly to the real ground by 120 m (`CONFIG.terrain.flatShore`, made by `npm run terrain`). | The smoothed elevation model ran the old town's hill right down to the water; the real promenade and road are flat. |
+| People stood with their feet under the sidewalks since the terrain change. | People walk 0.25 m higher, on top of the paving. | Paving floats 0.35 m above the ground. |
+
+## Piers (2026-11-30)
+
+| Problem | Decision | Why |
+|---|---|---|
+| The boat pier of the north beach (Προβλήτα Βόρειας Παραλίας, the "καραβάκι") was a thin spit of land with lawn, reeds, two promenades and trees standing in the water. | **Piers are kept from OpenStreetMap** (`man_made=pier`, 6 of them) and drawn as **concrete platforms** just above the water (floating ones low, in wood). Where the lake outline was traced round a pier, it is pulled straight across the pier's base (`project.js`), so the pier stands over the water. The **tour boat** is moored along the big pier, small boats by the floating ones. No lawn, reeds, trees or promenade on or beside a pier. | It is a concrete landing stage for the boat, as in the aerial photo. |
+| Other changes made with the pier (keeping everything out of the water, no promenade or reeds on narrow land, lawn and promenade only along the town, no trees on car parks) | **Reverted at the user's request**; only the pier was kept. | |
+
 ## Still open
 
 - The memories: which places, with a photo and a short text for each. A name or an address is enough to find them on the map.
@@ -71,6 +123,8 @@ find, each shown as a polaroid with a short description underneath.
 - Not yet tested on a real phone; turning the view (Q/E) was never seen in a screenshot.
 - The university area: check whether the Microsoft outlines filled it enough.
 - Microsoft outlines have no real heights (floors are guessed from size), and the amphitheatre's open side faces south by assumption (`CONFIG.theatre.openTo`).
-- Day mode works but is less polished than night.
+- The land cover is sorted from satellite colours by simple thresholds (`CONFIG.terrain.landcover`); some fields may be called scrub or the other way round.
+- Quay or reeds is decided by how close a road is; check the real shore in places (and whether the four mapped reed beds should be used).
+- The credit line at the top is long; check it on a phone.
 - `BUILD_GUIDE.md` and the root `README.md` still describe the old walking game.
 - Nothing is committed yet.

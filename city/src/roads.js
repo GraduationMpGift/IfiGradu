@@ -5,18 +5,19 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng } from './random.js';
+import { tint } from './tints.js';
 
-const Y = { sidewalk: 0.1, foot: 0.11, asphalt: 0.12, curb: 0.13, paint: 0.14 };
+const Y = { sidewalk: 0.35, foot: 0.36, asphalt: 0.37, curb: 0.38, paint: 0.39 };   // metres above the ground
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary']);
 const MINOR = new Set(['tertiary', 'unclassified', 'residential', 'living_street', 'road']);
 
-// Flat triangles, facing up, collected for one layer.
-function layer() {
+// Triangles lying on the ground (y above it at each corner), facing up, collected for one layer.
+function layer(H) {
   const P = [];
   const tri = (a, b, c, y) => {
     // keep every triangle facing up
     const up = (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
-    for (const p of up >= 0 ? [a, b, c] : [a, c, b]) P.push(p[0], y, p[1]);
+    for (const p of up >= 0 ? [a, b, c] : [a, c, b]) P.push(p[0], H(p[0], p[1]) + y, p[1]);
   };
   return {
     tri,
@@ -49,14 +50,22 @@ function ribbon(L, pts, w, y, onEdge) {
     const nx = (-(bz - az) / len) * h, nz = ((bx - ax) / len) * h;
     L.quad([ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax - nx, az - nz], y);
   }
-  pts.forEach(([x, z], i) => { if ((i > 0 && i < pts.length - 1) || !onEdge(x, z)) L.disc(x, z, h, y); });
+  pts.forEach(([x, z], i) => {
+    if (i === 0 || i === pts.length - 1) { if (!onEdge(x, z)) L.disc(x, z, h, y); return; }
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i + 1];
+    const d1 = Math.atan2(z - az, x - ax), d2 = Math.atan2(bz - z, bx - x);
+    if (Math.abs(Math.atan2(Math.sin(d2 - d1), Math.cos(d2 - d1))) > 0.05) L.disc(x, z, h, y);   // a real bend
+  });
 }
 
 // Tiled paving: grout lines every metre in world space, so tiles line up across every strip.
-function tileMaterial(color, grout) {
-  const m = new THREE.MeshLambertMaterial({ color });
+// colour and grout are surface keys (tints.js), so the paving changes with day and night
+export function tileMaterial(color, grout) {
+  const m = tint(new THREE.MeshLambertMaterial(), color);
+  const uGrout = { value: new THREE.Color() };
+  tint(m, grout, uGrout);
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uGrout = { value: new THREE.Color(grout) };
+    sh.uniforms.uGrout = uGrout;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGround = (modelMatrix * vec4(position, 1.0)).xz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;\nuniform vec3 uGrout;')
@@ -67,10 +76,20 @@ function tileMaterial(color, grout) {
   return m;
 }
 
-export function buildRoads(world) {
-  const R = CONFIG.roads, B = world.bounds;
+// Extra points along a line, at most step metres apart, so a strip can follow the ground.
+function densify(pts, step) {
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / step));
+    for (let k = 1; k <= n; k++) out.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]);
+  }
+  return out;
+}
+
+export function buildRoads(world, terrain) {
+  const R = CONFIG.roads, B = world.bounds, H = terrain.heightAt;
   const onEdge = (x, z) => Math.abs(x - B.x0) < 0.05 || Math.abs(x - B.x1) < 0.05 || Math.abs(z - B.z0) < 0.05 || Math.abs(z - B.z1) < 0.05;
-  const roads = world.roads.filter((r) => r.pts.length > 1);
+  const roads = world.roads.filter((r) => r.pts.length > 1).map((r) => ({ ...r, pts: densify(r.pts, R.follow) }));
   const car = roads.filter((r) => r.car);
 
   // ---- a grid of car-road segments, for "is this point on some other road?" ----
@@ -79,12 +98,12 @@ export function buildRoads(world) {
   car.forEach((r, ri) => {
     for (let i = 0; i < r.pts.length - 1; i++) {
       const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
-      const pad = r.width / 2 + R.sidewalk + 4;
+      const pad = r.width / 2 + r.walk + 4;
       for (let cx = Math.floor((Math.min(ax, bx) - pad) / CELL); cx <= Math.floor((Math.max(ax, bx) + pad) / CELL); cx++) {
         for (let cz = Math.floor((Math.min(az, bz) - pad) / CELL); cz <= Math.floor((Math.max(az, bz) + pad) / CELL); cz++) {
           const k = key(cx, cz);
           if (!grid.has(k)) grid.set(k, []);
-          grid.get(k).push({ ri, ax, az, bx, bz, w: r.width });
+          grid.get(k).push({ ri, way: r.id, ax, az, bx, bz, w: r.width });
         }
       }
     }
@@ -93,7 +112,7 @@ export function buildRoads(world) {
   // extra widens the other road, dir is this road's direction.
   function onOtherRoad(x, z, self, extra = 0, dir = null) {
     for (const s of grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? []) {
-      if (s.ri === self) continue;
+      if (s.ri === self || (self >= 0 && s.way === car[self].id)) continue;
       const dx = s.bx - s.ax, dz = s.bz - s.az, l2 = dx * dx + dz * dz || 1;
       if (dir) { const dot = Math.abs((dx * dir[0] + dz * dir[1]) / Math.sqrt(l2)); if (dot > 0.92) continue; }
       const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
@@ -116,14 +135,14 @@ export function buildRoads(world) {
   }
 
   // ---- layers ----
-  const sidewalk = layer(), foot = layer(), asphalt = layer(), curb = layer(), paint = layer(), yellow = layer(), lane = layer();
+  const sidewalk = layer(H), foot = layer(H), asphalt = layer(H), curb = layer(H), paint = layer(H), yellow = layer(H), lane = layer(H);
   for (const r of roads) {
     if (r.aisle) {
       // a parking aisle is a lane of the car park, not a street: car-park surface, no lines
       ribbon(lane, r.pts, CONFIG.parking.aisle, Y.foot, onEdge);
     } else if (r.car) {
       ribbon(asphalt, r.pts, r.width, Y.asphalt, onEdge);
-      if (r.sidewalk) ribbon(sidewalk, r.pts, r.width + R.sidewalk * 2, Y.sidewalk, onEdge);
+      if (r.sidewalk) ribbon(sidewalk, r.pts, r.width + r.walk * 2, Y.sidewalk, onEdge);
     } else {
       ribbon(foot, r.pts, r.width, Y.foot, onEdge);
     }
@@ -185,11 +204,11 @@ export function buildRoads(world) {
   const group = new THREE.Group(), detail = new THREE.Group();   // detail: curbs and paint, hidden when zoomed far out
   group.add(detail);
   const add = (L, mat, into = group) => { const m = L.mesh(mat); if (m) into.add(m); };
-  add(sidewalk, tileMaterial('#7d8aa6', '#4d5670'));
-  add(foot, tileMaterial('#8f8a86', '#5e5955'));
-  add(asphalt, new THREE.MeshLambertMaterial({ color: CONFIG.ground.asphalt }));
-  add(lane, new THREE.MeshLambertMaterial({ color: CONFIG.ground.aisle }));
-  add(curb, new THREE.MeshLambertMaterial({ color: '#a9b2c4' }), detail);
+  add(sidewalk, tileMaterial('sidewalk', 'sidewalkGrout'));
+  add(foot, tileMaterial('foot', 'footGrout'));
+  add(asphalt, tint(new THREE.MeshLambertMaterial(), 'asphalt'));
+  add(lane, tint(new THREE.MeshLambertMaterial(), 'aisle'));
+  add(curb, tint(new THREE.MeshLambertMaterial(), 'curb'), detail);
   add(paint, new THREE.MeshLambertMaterial({ color: '#e8ecf5' }), detail);
   add(yellow, new THREE.MeshLambertMaterial({ color: '#e0b040' }), detail);
 
@@ -198,9 +217,9 @@ export function buildRoads(world) {
   const lamps = [], roadTrees = [], parked = [], walks = [];
 
   // car parks: a paved sidewalk round the edge, with lamps along it facing in
-  const lotWalk = layer();
+  const lotWalk = layer(H);
   for (const lot of world.parking) {
-    const ring = lot.concat([lot[0]]);
+    const ring = densify(lot.concat([lot[0]]), R.follow);
     ribbon(lotWalk, ring, R.sidewalk, Y.sidewalk + 0.005, () => false);
     const cx = lot.reduce((s2, q) => s2 + q[0], 0) / lot.length, cz = lot.reduce((s2, q) => s2 + q[1], 0) / lot.length;
     walk(ring, 0, CONFIG.props.lampEvery, (x, z) => {
@@ -208,13 +227,13 @@ export function buildRoads(world) {
       lamps.push({ x, z, face: [dx / d, dz / d] });
     }, 4);
   }
-  add(lotWalk, tileMaterial('#7d8aa6', '#4d5670'));
+  add(lotWalk, tileMaterial('sidewalk', 'sidewalkGrout'));
   // aisles, for the cars and the tree rows between the bays (props.js)
   const aisles = roads.filter((r) => r.aisle).map((r) => r.pts);
   car.forEach((r, ri) => {
     const r1 = rng(Math.abs(r.id % 2147483647) + 17);
     if (r.sidewalk) {
-      const edge = r.width / 2 + R.sidewalk - 0.5;
+      const edge = r.width / 2 + r.walk - 0.5;
       let side = 1;
       walk(r.pts, 0, P.lampEvery, (x, z, ux, uz) => {
         side = -side;
@@ -222,14 +241,14 @@ export function buildRoads(world) {
         if (!onOtherRoad(px, pz, ri, 0.5)) lamps.push({ x: px, z: pz, face: [uz * side, -ux * side] });
       }, P.lampEvery * r1());
       if (MAJOR.has(r.kind)) {
-        for (const s of [-1, 1]) walk(r.pts, s * (r.width / 2 + R.sidewalk - 0.9), P.roadTreeEvery, (x, z) => {
+        for (const s of [-1, 1]) walk(r.pts, s * (r.width / 2 + r.walk - 0.9), P.roadTreeEvery, (x, z) => {
           if (!onOtherRoad(x, z, ri, 1)) roadTrees.push({ x, z });
         }, P.roadTreeEvery / 2 + 3);
       }
       // the middle of each sidewalk, for pedestrians
       for (const s of [-1, 1]) {
         const line = [];
-        walk(r.pts, s * (r.width / 2 + R.sidewalk / 2), 2, (x, z) => line.push([x, z]));
+        walk(r.pts, s * (r.width / 2 + r.walk / 2), 2, (x, z) => line.push([x, z]));
         if (line.length > 3) walks.push(line);
       }
     }

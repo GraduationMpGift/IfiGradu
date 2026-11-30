@@ -31,6 +31,18 @@ float bayer(vec2 p) {
   return (float(m[i]) + 0.5) / 16.0 - 0.5;
 }
 
+vec3 nearest(vec3 c) {
+  vec3 best = uPalette[0];
+  float bestD = 1e9;
+  for (int i = 0; i < ${MAX}; i++) {
+    if (i >= uCount) break;
+    vec3 d = c - uPalette[i];
+    float dist = dot(d * d, vec3(0.30, 0.59, 0.11));
+    if (dist < bestD) { bestD = dist; best = uPalette[i]; }
+  }
+  return best;
+}
+
 void main() {
   vec2 p = floor(gl_FragCoord.xy / uScale);
   if (p.x >= uLow.x || p.y >= uLow.y) { gl_FragColor = vec4(uOutline, 1.0); return; }
@@ -45,10 +57,11 @@ void main() {
     float sy = depthAt(p - vec2(0.0, 1.0)) + depthAt(p + vec2(0.0, 1.0)) - 2.0 * d0;
     float s = max(sx, sy), v = min(sx, sy);
     float near = uSil * uMpp + 0.05, fold = uCrease * uMpp + 0.05;
-    if (s > near || (v < -fold && v > -near * 4.0)) c = mix(c, uOutline, uOutlineAmt);
+    if (s > near || (v < -fold && v > -near * 4.0)) c = mix(c, uOutline, uOutlineAmt * clamp(2.5 / uMpp, 0.35, 1.0));
   }
 
   // fade past the map's edge: find where this pixel is on the ground
+  float fade = 0.0;
   float raw = texture2D(tDepth, (p + 0.5) / uLow).x;
   if (raw < 0.9999) {
     vec4 w = uInvVP * vec4((p + 0.5) / uLow * 2.0 - 1.0, raw * 2.0 - 1.0, 1.0);
@@ -56,19 +69,13 @@ void main() {
     float ox = max(max(uBox.x - pos.x, pos.x - uBox.z), 0.0), oz = max(max(uBox.y - pos.z, pos.z - uBox.w), 0.0);
     float inside = min(min(pos.x - uBox.x, uBox.z - pos.x), min(pos.z - uBox.y, uBox.w - pos.z));
     float s = (ox > 0.0 || oz > 0.0) ? length(vec2(ox, oz)) : -inside;
-    c = mix(c, uBg, smoothstep(-uFade.x, uFade.y, s) * uFade.z);
+    fade = smoothstep(-uFade.x, uFade.y, s) * uFade.z;
   }
 
-  c += bayer(p) * uDither;
-
-  vec3 best = uPalette[0];
-  float bestD = 1e9;
-  for (int i = 0; i < ${MAX}; i++) {
-    if (i >= uCount) break;
-    vec3 d = c - uPalette[i];
-    float dist = dot(d * d, vec3(0.30, 0.59, 0.11));
-    if (dist < bestD) { bestD = dist; best = uPalette[i]; }
-  }
+  // snap to the palette; past the edge, a growing share of pixels (in the Bayer pattern) become the
+  // background colour. Only two colours meet, so the fade never shows stripes of in-between colours.
+  vec3 best = nearest(c + bayer(p) * uDither);
+  if (bayer(p) + 0.5 < fade) best = nearest(uBg);
   gl_FragColor = vec4(best, 1.0);
 }`;
 

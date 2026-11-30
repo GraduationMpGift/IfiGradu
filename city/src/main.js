@@ -11,6 +11,9 @@ import { buildBuildings } from './buildings.js';
 import { buildProps } from './props.js';
 import { createCamera } from './camera.js';
 import { createPixelPass } from './pixelPass.js';
+import { applyTints, clearTints } from './tints.js';
+import { loadTerrain, flat } from './terrain.js';
+import { buildShore } from './shore.js';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('scene');
@@ -30,6 +33,7 @@ const zoomed = () => {
   const z = CONFIG.camera.zooms, ppm = rig.pixelsPerMetre;
   parts.props.setZoom(Math.log(ppm / z[0]) / Math.log(z[z.length - 1] / z[0]), ppm);
   parts.roads.detail.visible = ppm >= CONFIG.detail.paint;
+  parts.shore.setZoom(ppm);
 };
 rig.onZoom(zoomed);
 const pass = createPixelPass(renderer);
@@ -57,7 +61,8 @@ function applyMood() {
   sun.color.set(m.sun[0]); sun.intensity = m.sun[1];
   sun.position.set(...m.sunDir).multiplyScalar(100);
   pass.setMood(m);
-  if (parts) for (const p of Object.values(parts)) p.setMood?.(m);
+  applyTints(moodName);
+  if (parts) for (const p of Object.values(parts)) p.setMood?.(m, moodName);
   document.body.dataset.mood = moodName;
 }
 
@@ -69,21 +74,26 @@ function dispose(root) {
   root.removeFromParent();
 }
 
-// Build one area from Overpass-style data and a box of latitude/longitude.
-function show(data, box) {
+// Build one area from Overpass-style data and a box of latitude/longitude. The terrain (heights and
+// land cover) belongs to the baked map; a dropped file or a live fetch is shown flat.
+let terrain = flat();
+function show(data, box, ground = terrain) {
   const t0 = performance.now();
   if (parts) dispose(parts.root);
+  clearTints();
   const world = projectFeatures(toFeatures(data), box);
   const mood = CONFIG.moods[moodName];
   const root = new THREE.Group();
-  const ground = buildGround(world, mood);
-  const roads = buildRoads(world);
-  const buildings = buildBuildings(world, mood);
-  const props = buildProps(world, roads, buildings.roofSpots, mood);
-  ground.setLights(props.lamps);                     // lamplight on the water
-  root.add(ground.group, roads.group, buildings.group, props.group);
+  const surface = buildGround(world, mood, ground);
+  const roads = buildRoads(world, ground);
+  const buildings = buildBuildings(world, mood, ground);
+  const shore = buildShore(world, roads, ground);
+  const props = buildProps(world, roads, buildings.roofSpots, mood, ground, shore);
+  surface.setLights(props.lamps);                    // lamplight on the water
+  surface.setReeds(shore.reedLines);                 // muddy water along the reed beds
+  root.add(surface.group, roads.group, buildings.group, shore.group, props.group);
   scene.add(root);
-  parts = { root, ground, roads, buildings, props };
+  parts = { root, ground: surface, roads, buildings, shore, props };
   zoomed();
   rig.setBounds(world.bounds);
   pass.setMap(world.bounds);                         // the picture fades past these edges
@@ -92,7 +102,7 @@ function show(data, box) {
   if (params.has('zoom')) rig.zoomTo(+params.get('zoom'));
   applyMood();
   const info = `${world.buildings.length} buildings, ${world.roads.length} street pieces, ${props.counts.trees} trees, ` +
-    `${props.counts.lamps} lamps, ${props.counts.cars} cars, ${props.counts.people} people (${Math.round(performance.now() - t0)} ms)`;
+    `${props.counts.lamps} lamps, ${props.counts.cars} cars, ${props.counts.people} people, ${shore.counts.reeds} reeds, ${Math.round(shore.counts.quay)} m of quay, ${Math.round(shore.counts.promenade)} m of promenade (${Math.round(performance.now() - t0)} ms)`;
   console.log(info);
   if (import.meta.env.DEV) {
     document.getElementById('info').textContent = info;
@@ -111,7 +121,11 @@ async function showArea(id) {
   areaId = id;
   for (const b of document.querySelectorAll('[data-area]')) b.classList.toggle('on', b.dataset.area === id);
   say('Φόρτωση…');
-  try { show(await loadArea(id), AREAS[id].box); }
+  try {
+    const [data, t] = await Promise.all([loadArea(id), loadTerrain()]);
+    terrain = t;
+    show(data, AREAS[id].box);
+  }
   catch (e) { console.error(e); say('Δεν φορτώθηκε ο χάρτης: ' + e.message); }
 }
 
@@ -138,7 +152,7 @@ ui.addEventListener('click', async (e) => {
   else if (b.id === 'dither') b.classList.toggle('on', pass.toggleDither());
   else if (b.id === 'live') {
     say('Overpass…');
-    try { show(await fetchOverpass(AREAS[areaId].box), AREAS[areaId].box); } catch (err) { say('Overpass: ' + err.message); }
+    try { show(await fetchOverpass(AREAS[areaId].box), AREAS[areaId].box, flat()); } catch (err) { say('Overpass: ' + err.message); }
   }
 });
 window.addEventListener('keydown', (e) => {
@@ -154,7 +168,7 @@ if (import.meta.env.DEV) {
     e.preventDefault();
     const file = e.dataTransfer.files[0];
     if (!file) return;
-    try { const data = await readDroppedFile(file); show(data, boxOf(data)); } catch (err) { say('Αρχείο: ' + err.message); }
+    try { const data = await readDroppedFile(file); show(data, boxOf(data), flat()); } catch (err) { say('Αρχείο: ' + err.message); }
   });
 }
 document.getElementById('dither').classList.toggle('on', CONFIG.pixel.dither);

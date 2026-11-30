@@ -106,7 +106,7 @@ export function projectFeatures(f, box) {
   const outer = { x0: B.x0 - M, z0: B.z0 - M, x1: B.x1 + M, z1: B.z1 + M, w: B.w + 2 * M, d: B.d + 2 * M };
   const inBox = (x, z) => x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1;
   const poly = (ring) => cleanRing(ring.map(toXZ));
-  const world = { bounds, outer, buildings: [], roads: [], junctions: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [] };
+  const world = { bounds, outer, buildings: [], roads: [], junctions: [], water: [], waterways: [], green: [], parking: [], residential: [], trees: [], theatres: [], piers: [] };
 
   // buildings: whole, kept when their middle is inside the box
   for (const b of f.buildings) {
@@ -170,5 +170,89 @@ export function projectFeatures(f, box) {
   areas(f.residential.map((p) => ({ ring: p.ring })), 'residential');
   for (const w of f.waterways) for (const piece of clipLine(w.line.map(toXZ), outer)) world.waterways.push({ pts: piece, kind: w.kind });
   for (const t of f.trees) { const [x, z] = toXZ(t); if (inBox(x, z)) world.trees.push([x, z]); }
+  for (const p of f.piers ?? []) {
+    const pts = p.area ? poly(p.line) : p.line.map(toXZ);
+    if (pts.length >= 2 && pts.some(([x, z]) => inBox(x, z))) world.piers.push({ id: p.id, pts, area: p.area, width: p.width, floating: p.floating });
+  }
+  // The lake outline is sometimes traced round a pier, so the pier comes out as a thin spit of land.
+  // The outline goes straight across the pier's base instead: the pier stands over the water.
+  for (const p of world.piers) {
+    if (p.floating || !p.area) continue;
+    const near = ([x, z]) => pointInPolygon(x, z, p.pts) || p.pts.some((a, i) => distToSegment(x, z, ...a, ...p.pts[(i + 1) % p.pts.length]) < CONFIG.shore.pierSpit);
+    world.water = world.water.map((ring) => {
+      const keep = ring.filter((q) => !near(q));
+      return keep.length >= 3 && keep.length > ring.length / 2 ? keep : ring;
+    });
+  }
+  fitStreets(world);
   return world;
+}
+
+// Streets are drawn no wider than the room between their buildings. Each street is cut into
+// sections of about 40 m; along a section the distance to the nearer wall is measured every few
+// metres (the street is centred on its line, so twice that is its room), and the second-narrowest
+// measurement is the room the section has. A section that does not fit loses sidewalk
+// first, then its sidewalks, then road width, down to a minimum for its kind. Crosswalks at
+// junctions follow the fitted widths.
+function fitStreets(world) {
+  const R = CONFIG.roads, CELL = 25, grid = new Map();
+  for (const b of world.buildings) {
+    const xs = b.pts.map((p) => p[0]), zs = b.pts.map((p) => p[1]);
+    for (let cx = Math.floor(Math.min(...xs) / CELL); cx <= Math.floor(Math.max(...xs) / CELL); cx++)
+      for (let cz = Math.floor(Math.min(...zs) / CELL); cz <= Math.floor(Math.max(...zs) / CELL); cz++) {
+        const k = cx + ',' + cz; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(b.pts);
+      }
+  }
+  const inB = (x, z) => (grid.get(Math.floor(x / CELL) + ',' + Math.floor(z / CELL)) ?? []).some((pts) => pointInPolygon(x, z, pts));
+  const fitted = new Map(), out = [];
+  // cut a polyline into pieces of about len metres (sharing their end points)
+  const cut = (pts, len) => {
+    const pieces = []; let cur = [pts[0]], run = 0;
+    for (let i = 1; i < pts.length; i++) {
+      let [ax, az] = cur[cur.length - 1];
+      const [bx, bz] = pts[i];
+      let L = Math.hypot(bx - ax, bz - az);
+      while (run + L > len && L > 1) {
+        const t = (len - run) / L, p = [ax + (bx - ax) * t, az + (bz - az) * t];
+        cur.push(p); pieces.push(cur); cur = [p];
+        ax = p[0]; az = p[1]; L = Math.hypot(bx - ax, bz - az); run = 0;
+      }
+      cur.push(pts[i]); run += L;
+    }
+    if (cur.length > 1) { if (run < len / 3 && pieces.length) pieces[pieces.length - 1].push(...cur.slice(1)); else pieces.push(cur); }
+    return pieces;
+  };
+  for (const whole of world.roads) {
+    whole.walk = whole.sidewalk ? R.sidewalk : 0;
+    if (!whole.car || whole.aisle || whole.tags.tunnel || whole.tags.covered) { out.push(whole); continue; }
+    for (const pts of cut(whole.pts, R.fitSection)) {
+      const r = { ...whole, pts };
+      out.push(r);
+      const want = r.width + 2 * r.walk, look = want / 2 + 1, gaps = [];
+      for (let i = 0; i < r.pts.length - 1; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], L = Math.hypot(bx - ax, bz - az);
+        if (L < 0.01) continue;
+        const ux = (bx - ax) / L, uz = (bz - az) / L, nx = -uz, nz = ux;
+        for (let t = Math.min(2, L / 2); t < L; t += R.fitStep) {
+          const x = ax + ux * t, z = az + uz * t;
+          // the street is drawn centred on its line, so the nearer wall decides: twice that distance
+          let near = look;
+          for (const s of [1, -1]) { let d = 0.25; while (d < near && !inB(x + nx * d * s, z + nz * d * s)) d += 0.5; near = Math.min(near, d); }
+          gaps.push(near * 2);
+        }
+      }
+      if (!gaps.length) continue;
+      gaps.sort((a, b) => a - b);
+      const room = gaps[Math.min(1, gaps.length - 1)] - R.fitMargin;
+      if (room >= want) continue;
+      const min = R.minWidth[r.kind] ?? 3.5;
+      let walk = Math.max(0, Math.min(r.walk, (room - min) / 2));
+      if (walk < R.minSidewalk) walk = 0;
+      r.walk = walk; r.sidewalk = walk > 0;
+      r.width = Math.max(min, Math.min(r.width, room - 2 * walk));
+      fitted.set(r.id, Math.min(fitted.get(r.id) ?? Infinity, r.width));
+    }
+  }
+  world.roads = out;
+  for (const j of world.junctions) for (const a of j.arms) if (fitted.has(a.way)) a.width = fitted.get(a.way);
 }

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng, hash01, pick } from './random.js';
+import { tint } from './tints.js';
 import { pointInPolygon, distToSegment, signedArea } from './project.js';
 
 // Shader code added to MeshLambertMaterial for the walls.
@@ -41,13 +42,14 @@ float cellHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719)))
 
 // An open-air theatre: a round paved stage and low tiers of seats curving round it, open on one
 // side. Its size comes from the mapped outline (centre and mean radius).
-function amphitheatre(t) {
+function amphitheatre(t, H) {
   const T = CONFIG.theatre, g = new THREE.Group();
   const cx = t.pts.reduce((s, p) => s + p[0], 0) / t.pts.length, cz = t.pts.reduce((s, p) => s + p[1], 0) / t.pts.length;
   const R = t.pts.reduce((s, p) => s + Math.hypot(p[0] - cx, p[1] - cz), 0) / t.pts.length;
-  const stone = new THREE.MeshLambertMaterial({ color: '#bccbe2' }), floor = new THREE.MeshLambertMaterial({ color: '#93a8cc' });
+  const stone = tint(new THREE.MeshLambertMaterial(), 'theatreStone'), floor = tint(new THREE.MeshLambertMaterial(), 'theatreFloor');
   const stage = new THREE.Mesh(new THREE.CircleGeometry(R * T.stage, 32).rotateX(-Math.PI / 2), floor);
-  stage.position.set(cx, 0.12, cz);
+  const y0 = H(cx, cz);
+  stage.position.set(cx, y0 + 0.12, cz);
   g.add(stage);
   const rad = THREE.MathUtils.degToRad, half = rad(T.opening) / 2, open = rad(T.openTo);
   const a0 = open + half, a1 = open + Math.PI * 2 - half, steps = 40;
@@ -60,16 +62,17 @@ function amphitheatre(t) {
     for (let i = steps; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / steps; pts.push(new THREE.Vector2(Math.cos(a) * r0, -Math.sin(a) * r0)); }
     const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: T.tierHeight * (k + 1), bevelEnabled: false }).rotateX(-Math.PI / 2);
     const tier = new THREE.Mesh(geo, stone);
-    tier.position.set(cx, 0.1, cz);
+    tier.position.set(cx, y0 + 0.1, cz);
     g.add(tier);
   }
   return g;
 }
 
-export function buildBuildings(world, mood) {
+export function buildBuildings(world, mood, terrain) {
+  const H = terrain.heightAt;
   const group = new THREE.Group();
   const P = [], N = [], C = [], WALL = [], BLD = [];          // walls
-  const RP = [], RC = [];                                      // roofs
+  const RP = [], RC = [], RD = [];                             // roofs: positions, night colour, day colour
   const roofSpots = [];                                        // places for rooftop props: { x, z, y, r }
   const col = new THREE.Color();
   const parapet = CONFIG.parapet;
@@ -80,6 +83,7 @@ export function buildBuildings(world, mood) {
     const seed = hash01(b.id);
     const r = rng(seed * 1e9);
     const h = b.h, top = h + parapet, lvl = h / Math.max(1, b.levels);
+    const base = Math.min(...pts.map(([x, z]) => H(x, z))) - 0.3;   // on the lowest ground under it
     col.set(pick(CONFIG.walls, r()));
     for (let i = 0; i < n; i++) {
       const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % n];
@@ -89,7 +93,7 @@ export function buildBuildings(world, mood) {
       // two triangles, outward facing: (a0, b1, b0) and (a0, a1, b1); u runs from b (left, seen from outside) to a
       const quad = [[ax, 0, az, len], [bx, top, bz, 0], [bx, 0, bz, 0], [ax, 0, az, len], [ax, top, az, len], [bx, top, bz, 0]];
       for (const [x, y, z, u] of quad) {
-        P.push(x, y, z); N.push(nx, 0, nz); C.push(col.r, col.g, col.b);
+        P.push(x, base + y, z); N.push(nx, 0, nz); C.push(col.r, col.g, col.b);
         WALL.push(u, y, len, h); BLD.push(seed, lvl);
       }
     }
@@ -97,12 +101,12 @@ export function buildBuildings(world, mood) {
     const contour = pts.map(([x, z]) => new THREE.Vector2(x, z));
     let tris = [];
     try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch { tris = []; }
-    const rc = new THREE.Color(pick(CONFIG.roofs, r()));
+    const rc = new THREE.Color(pick(CONFIG.roofs, r())), rd = new THREE.Color(pick(CONFIG.roofsDay, r()));
     for (const [a, bb, c] of tris) {
       const [ax, az] = pts[a], [bx, bz] = pts[bb], [cx, cz] = pts[c];
       const up = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
       const order = up >= 0 ? [pts[a], pts[bb], pts[c]] : [pts[a], pts[c], pts[bb]];
-      for (const [x, z] of order) { RP.push(x, h, z); RC.push(rc.r, rc.g, rc.b); }
+      for (const [x, z] of order) { RP.push(x, base + h, z); RC.push(rc.r, rc.g, rc.b); RD.push(rd.r, rd.g, rd.b); }
     }
     // a few rooftop props, at least 1 m from the edge
     const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
@@ -115,7 +119,7 @@ export function buildBuildings(world, mood) {
       let edge = Infinity;
       for (let i = 0; i < n; i++) edge = Math.min(edge, distToSegment(x, z, ...pts[i], ...pts[(i + 1) % n]));
       if (edge < 1.2) continue;
-      roofSpots.push({ x, z, y: h, r: r() });
+      roofSpots.push({ x, z, y: base + h, r: r() });
       k++;
     }
   }
@@ -134,14 +138,18 @@ export function buildBuildings(world, mood) {
   const walls = new THREE.Mesh(wg, wallMaterial(uniforms));
   const rg = new THREE.BufferGeometry();
   rg.setAttribute('position', new THREE.Float32BufferAttribute(RP, 3));
-  rg.setAttribute('color', new THREE.Float32BufferAttribute(RC, 3));
+  const roofNight = new THREE.Float32BufferAttribute(RC, 3), roofDay = new THREE.Float32BufferAttribute(RD, 3);
+  rg.setAttribute('color', roofNight);
   rg.computeVertexNormals();
   const roofs = new THREE.Mesh(rg, new THREE.MeshLambertMaterial({ vertexColors: true }));
   group.add(walls, roofs);
-  for (const t of world.theatres ?? []) group.add(amphitheatre(t));
+  for (const t of world.theatres ?? []) group.add(amphitheatre(t, H));
 
   return {
     group, roofSpots,
-    setMood(m) { uniforms.uGlass.value.set(m.glass); uniforms.uLit.value.set(m.windowLit); uniforms.uGlow.value = m.windowGlow; }
+    setMood(m, name) {
+      uniforms.uGlass.value.set(m.glass); uniforms.uLit.value.set(m.windowLit); uniforms.uGlow.value = m.windowGlow;
+      rg.setAttribute('color', name === 'day' ? roofDay : roofNight);
+    }
   };
 }
