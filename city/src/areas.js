@@ -14,6 +14,12 @@ function square(a, b) {
   };
 }
 
+// The grid square (A1, B2, ...) a point of latitude and longitude falls in.
+export function squareAt(lat, lon) {
+  const c = Math.floor(((lon - LON0) * M_LON) / CELL), r = Math.floor(((LAT0 - lat) * M_LAT) / CELL);
+  return c >= 0 && c < 26 && r >= 0 ? String.fromCharCode(65 + c) + (r + 1) : '';
+}
+
 export const AREAS = {
   kastoria: { name: 'Καστοριά', squares: 'B5–K10', box: square('B5', 'K10') }   // 4.5 x 3 km: the town, the peninsula, the university
 };

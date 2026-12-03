@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng, hash01, pick } from './random.js';
 import { tint } from './tints.js';
-import { pointInPolygon, distToSegment, signedArea } from './project.js';
+import { pointInPolygon, distToSegment, signedArea, theatreCircle } from './project.js';
 
 // Shader code added to MeshLambertMaterial for the walls.
 function wallMaterial(uniforms) {
@@ -40,31 +40,60 @@ float cellHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719)))
   return m;
 }
 
-// An open-air theatre: a round paved stage and low tiers of seats curving round it, open on one
-// side. Its size comes from the mapped outline (centre and mean radius).
+// An open-air theatre, as in its aerial photo: in the middle a full round paved stage (radial joints)
+// with a low rim, on a level base; round it, rows of seats as arcs open on one side, each a step
+// higher, and one thin outer arc with grass between. The seats reach down into the ground, so on a
+// slope none of them floats. Its size comes from the mapped outline (centre and mean radius).
+function stageTexture() {
+  const n = 64, cv = document.createElement('canvas'); cv.width = cv.height = n;
+  const g = cv.getContext('2d'), T = CONFIG.theatre;
+  g.fillStyle = T.paving; g.fillRect(0, 0, n, n);
+  g.strokeStyle = T.joints; g.lineWidth = 1;
+  for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; g.beginPath(); g.moveTo(n / 2, n / 2); g.lineTo(n / 2 + Math.cos(a) * n, n / 2 + Math.sin(a) * n); g.stroke(); }
+  g.beginPath(); g.arc(n / 2, n / 2, n * 0.18, 0, Math.PI * 2); g.stroke();
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter;
+  return t;
+}
 function amphitheatre(t, H) {
   const T = CONFIG.theatre, g = new THREE.Group();
-  const cx = t.pts.reduce((s, p) => s + p[0], 0) / t.pts.length, cz = t.pts.reduce((s, p) => s + p[1], 0) / t.pts.length;
-  const R = t.pts.reduce((s, p) => s + Math.hypot(p[0] - cx, p[1] - cz), 0) / t.pts.length;
-  const stone = tint(new THREE.MeshLambertMaterial(), 'theatreStone'), floor = tint(new THREE.MeshLambertMaterial(), 'theatreFloor');
-  const stage = new THREE.Mesh(new THREE.CircleGeometry(R * T.stage, 32).rotateX(-Math.PI / 2), floor);
-  const y0 = H(cx, cz);
-  stage.position.set(cx, y0 + 0.12, cz);
-  g.add(stage);
-  const rad = THREE.MathUtils.degToRad, half = rad(T.opening) / 2, open = rad(T.openTo);
-  const a0 = open + half, a1 = open + Math.PI * 2 - half, steps = 40;
-  const ring = (1 - T.stage) / T.tiers;               // share of the radius each tier takes
+  const { cx, cz, R, ring } = theatreCircle(t);
+  const stone = tint(new THREE.MeshLambertMaterial(), 'theatreStone'), floor = tint(new THREE.MeshLambertMaterial({ map: stageTexture() }), 'theatreFloor');
+  // the highest ground under a circle of radius r (or an arc of it), so nothing is buried uphill
+  const highest = (r, a0 = 0, a1 = Math.PI * 2) => Math.max(...Array.from({ length: 25 }, (_, i) => {
+    const a = a0 + ((a1 - a0) * i) / 24; return H(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
+  }));
+  const heights = ring.map(([x, z]) => H(x, z)).concat(H(cx, cz));
+  const y0 = Math.max(H(cx, cz), highest(R * T.stage * 0.5), highest(R * T.rim)) + 0.15, low = Math.min(...heights) - 0.5;
+  // a flat ring (or arc, from angle a0 to a1) between radii r0 and r1, from y = bottom to y = top
+  const piece = (r0, r1, top, a0 = 0, a1 = Math.PI * 2, mat = stone) => {
+    const full = a1 - a0 >= Math.PI * 2 - 1e-6, shape = new THREE.Shape();
+    if (full) { shape.absarc(0, 0, r1, 0, Math.PI * 2, false); shape.holes.push(new THREE.Path().absarc(0, 0, r0, 0, Math.PI * 2, true)); }
+    else { shape.absarc(0, 0, r1, a0, a1, false); shape.absarc(0, 0, r0, a1, a0, true); }
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: top - low, bevelEnabled: false, curveSegments: 48 }).rotateX(Math.PI / 2);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(cx, top, cz);                  // turned flat: the shape's y is the map's z, and it hangs down from top
+    g.add(m);
+  };
+  // the stage: a level disc on a base, and its low rim
+  const rs = R * T.stage;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(rs, rs, y0 - low, 48), stone);
+  base.position.set(cx, (y0 + low) / 2, cz);
+  const stage = new THREE.Mesh(new THREE.CircleGeometry(rs, 48).rotateX(-Math.PI / 2), floor);
+  stage.position.set(cx, y0 + 0.01, cz);
+  g.add(base, stage);
+  piece(rs, R * T.rim, y0 + T.rimHeight);
+  // the rows of seats: arcs open towards T.openTo, stepping up
+  const rad = THREE.MathUtils.degToRad, open = rad(T.openTo), half = rad(T.opening) / 2;
+  const a0 = open + half, a1 = open + Math.PI * 2 - half;
+  const [s0, s1] = T.seats, w = (s1 - s0) / T.tiers;
+  let top = y0;
   for (let k = 0; k < T.tiers; k++) {
-    const r0 = R * (T.stage + ring * k), r1 = R * (T.stage + ring * (k + 1));
-    // shape in (x, -z): after turning it flat, its depth becomes the height of the tier
-    const pts = [];
-    for (let i = 0; i <= steps; i++) { const a = a0 + ((a1 - a0) * i) / steps; pts.push(new THREE.Vector2(Math.cos(a) * r1, -Math.sin(a) * r1)); }
-    for (let i = steps; i >= 0; i--) { const a = a0 + ((a1 - a0) * i) / steps; pts.push(new THREE.Vector2(Math.cos(a) * r0, -Math.sin(a) * r0)); }
-    const geo = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: T.tierHeight * (k + 1), bevelEnabled: false }).rotateX(-Math.PI / 2);
-    const tier = new THREE.Mesh(geo, stone);
-    tier.position.set(cx, y0 + 0.1, cz);
-    g.add(tier);
+    const r0 = R * (s0 + w * k), r1 = R * (s0 + w * (k + 1)) - T.gap;
+    top = Math.max(top + T.tierHeight, highest(r1, a0, a1) + 0.15);     // each row a step up, and above the ground
+    piece(r0, r1, top, a0, a1);
   }
+  const [o0, o1] = T.outer, b0 = a0 + rad(T.outerShort), b1 = a1 - rad(T.outerShort);
+  piece(R * o0, R * o1, highest(R * o1, b0, b1) + T.tierHeight * 0.8, b0, b1);
   return g;
 }
 

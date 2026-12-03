@@ -6,8 +6,12 @@ with its wooded hill and the monastery, Καλλιθέα, ΛΥΒ, Νταηλάκ
 About 3,000 buildings, 850 streets, 15,000 trees and bushes. Past the map's edge the lake, woods and
 fields carry on and fade into the night.
 
-The page opens on the whole town; you zoom in to discover it. The memories (places to find, shown
-as polaroids with a short text) come next.
+The page opens on the whole town; you zoom in to discover it. Little yellow "!" marks float over the
+memory spots: a click opens a card with a short text and three polaroids (photos or silent looping
+videos), and the arrows lift each one up close.
+
+**To change the memories** (pictures, videos, texts, where the spots are), see
+[`public/memories/HOW-TO.md`](public/memories/HOW-TO.md). No code changes are needed.
 
 ## Run
 
@@ -33,7 +37,7 @@ npm run terrain    land cover and real heights for the map (downloads once into 
 | Pixel pass on / off | `P` | |
 
 Addresses: `?mood=day`, `?pixel=0`, and `?x=-500&z=-580&zoom=9` to look at a point (metres east and south of the
-map's middle) at a zoom step (0 is the farthest). The old town is around `x=-500&z=-580`.
+map's middle) at a zoom step (0 is the farthest); `&turn=1` (to 3) turns the view by quarter turns, as with `E`. The old town is around `x=-500&z=-580`.
 In `npm run dev` only: the **⟳ OSM** button fetches the area live from Overpass (cached, so reloads do not
 query again), and an `.osm`, Overpass `.json` or `.geojson` file dropped on the page is shown instead.
 
@@ -46,8 +50,17 @@ query again), and an `.osm`, Overpass `.json` or `.geojson` file dropped on the 
 | `src/project.js` | latitude/longitude to metres (equirectangular round the box centre), cutting to the box, finding junctions |
 | `src/buildings.js` | footprints raised to `height`, else `building:levels` × 3.2 m, else 6–15 m from the id; parapets, flat roofs; windows worked out in the wall shader |
 | `src/roads.js` | road ribbons by type, tiled sidewalks, curbs, centre lines, double yellow lines, zebra crosswalks; spots for lamps, roadside trees, parked cars, walking lines |
-| `src/ground.js` | the land in flat colours (fields, grass, woods, scrub from the land cover; paving in town; a lawn along the lake), the lake with shimmer and muddy water by the reeds, parks, pitches, parking; areas are filled with the stencil buffer, so the long lake outline needs no triangulating |
+| `src/ground.js` | the land in flat colours (fields, grass, woods, scrub from the land cover; gardens and yards in town, see gardens.js; a lawn along the lake), the lake with shimmer and muddy water by the reeds, parks, pitches, parking; areas are filled with the stencil buffer, so the long lake outline needs no triangulating |
 | `src/shore.js` | the lake shore: stone quays where a road runs along the water, reed beds elsewhere, a low bank, a paved promenade through the lakeside lawn with lamps, benches, trees and people; piers as concrete platforms with the tour boat |
+| `src/gardens.js` | the town ground between the houses (now one lawn; the plot kinds, hedges and low walls can be turned back on in the config): the shader code for their colours, and the same plots in JavaScript for where garden trees stand |
+| `src/street.js` | a shopping street made from a mapped pedestrian street (Ερμού): brick lines in the paving, shopfronts with awnings and hanging signs on every wall along it, strings of lights across it at night, people strolling and stopping at the windows |
+| `src/club.js` | the night club: black frontage with a lit sign and chasing neon, light beams on the roof sweeping up and down in changing colours, a queue behind a velvet rope with a bouncer; closed by day |
+| `src/memories.js` | the memory spots: a pixel-art "!" bobbing over each spot in `public/memories/spots.json`, drawn over the picture so it stays crisp at any zoom; a click opens the memory |
+| `src/viewer.js` | the memory window: title, text and polaroids spread out; arrows and a click lift one up close; finds `1`, `2`, `3` in the folder with any photo or video ending |
+| `src/bakery.js` | the corner bakery Υφαντίδης: olive-framed shop windows round the corner, balconies, a terrace with lattice fences and flower boxes, a glass roof on steel, lamps, yellow chairs and people, the dove sign on a post |
+| `src/traffic.js` | light traffic: cars driving the streets in the right-hand lane, on into connected streets at junctions; at night headlights, tail lights and a pool of light on the road that travels with each car |
+| `src/fountain.js` | the round fountain in the park: paved circle with a red band, stone basin with a blue rim, rippling water, a tall jet with falling spray and small jets, lit from below at night, a path to the nearest footpath |
+| `src/places.js` | places put on the map by hand at a point (x, z from the mouse coordinates): the café as the ground floor of its block, with its terrace, people and waiter, and the strip of square in front (grass strip with plane trees and benches, flagstone walk with lamps and walkers, purple trees, a playhouse) |
 | `src/props.js` | instanced trees, streetlamps (glow and light pool), rooftop units, parked cars, pedestrians |
 | `src/camera.js` | isometric orthographic camera, pan, zoom steps, 90° turns, snapping to the pixel grid |
 | `src/pixelPass.js` | low-res render target, 1 px outlines from depth, Bayer dithering, palette snap, hard upscale |

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { tint } from './tints.js';
 import { groundGrid } from './terrain.js';
+import { gardenGLSL, makeGardens } from './gardens.js';
 
 const Y = { land: 0, residential: 0.01, green: 0.03, parking: 0.04, water: 0.05, stream: 0.06 };
 
@@ -121,7 +122,8 @@ float wHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)
 }
 
 // The land, in flat colours like the rest of the picture: the land cover (fields, grass, woods, dry
-// scrub) out of town, paving round the buildings, and a lawn along the lake shore. The hills get
+// scrub) out of town, gardens and yards round the buildings (gardens.js; far out, where the plots
+// would be smaller than a few pixels, plain paving), and a lawn along the lake shore. The hills get
 // their shape from the light alone. Without terrain data, all paving.
 function landMaterial(terrain, masks, F) {
   if (!terrain.landcover) return tint(new THREE.MeshLambertMaterial(), 'slab');
@@ -131,9 +133,13 @@ function landMaterial(terrain, masks, F) {
     uCover: { value: L.texture }, uCoverFrame: { value: new THREE.Vector4(L.x0, L.z0, L.w, L.d) },
     uTown: { value: masks.town }, uBuilt: { value: masks.built }, uLakeside: { value: masks.lakeside },
     uFrame: { value: new THREE.Vector4(F.x0, F.z0, F.w, F.d) },
-    uField: colour(), uGrass: colour(), uWoods: colour(), uScrub: colour(), uPaved: colour(), uLawn: colour()
+    uField: colour(), uGrass: colour(), uWoods: colour(), uScrub: colour(), uPaved: colour(), uLawn: colour(),
+    uGarden: colour(), uOrchard: colour(), uVeg: colour(), uSoil: colour(), uYard: colour(), uYardGrout: colour(), uHedge: colour(), uWall: colour(),
+    uFieldAlt: colour()
   };
-  for (const [u, key] of [['uField', 'farm'], ['uGrass', 'grass'], ['uWoods', 'forest'], ['uScrub', 'scrub'], ['uPaved', 'slab'], ['uLawn', 'lawn']]) tint(m, key, uniforms[u]);
+  for (const [u, key] of [['uField', 'farm'], ['uGrass', 'grass'], ['uWoods', 'forest'], ['uScrub', 'scrub'], ['uPaved', 'slab'], ['uLawn', 'lawn'],
+    ['uGarden', 'garden'], ['uOrchard', 'orchard'], ['uVeg', 'veg'], ['uSoil', 'soil'], ['uYard', 'yard'], ['uYardGrout', 'yardGrout'], ['uHedge', 'hedge'], ['uWall', 'gardenWall'], ['uFieldAlt', 'farmAlt']]) tint(m, key, uniforms[u]);
+  const LD = CONFIG.terrain.land, num = (v) => (Number.isInteger(v) ? v.toFixed(1) : String(v));
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vGround;')
@@ -142,18 +148,36 @@ function landMaterial(terrain, masks, F) {
 varying vec2 vGround;
 uniform sampler2D uCover, uTown, uBuilt, uLakeside;
 uniform vec4 uCoverFrame, uFrame;
-uniform vec3 uField, uGrass, uWoods, uScrub, uPaved, uLawn;`)
+uniform vec3 uField, uGrass, uWoods, uScrub, uPaved, uLawn, uGarden, uOrchard, uVeg, uSoil, uYard, uYardGrout, uHedge, uWall, uFieldAlt;
+${gardenGLSL()}
+// smooth value noise, for soft patches of a second shade
+float gNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(gHash(i), gHash(i + vec2(1.0, 0.0)), f.x), mix(gHash(i + vec2(0.0, 1.0)), gHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
   // the strongest kind of land cover here
   vec4 k = texture2D(uCover, (vGround - uCoverFrame.xy) / uCoverFrame.zw);
-  vec3 col = uField; float best = k.r;
-  if (k.g > best) { best = k.g; col = uGrass; }
-  if (k.b > best) { best = k.b; col = uWoods; }
-  if (k.a > best) { best = k.a; col = uScrub; }
-  vec2 uv = (vGround - uFrame.xy) / uFrame.zw;
-  // paving round the buildings, a lawn along the lake (but not right by buildings)
-  col = mix(col, uPaved, step(0.5, texture2D(uTown, uv).r));
+  vec3 col = uField; float best = k.r; int kind = 0;
+  if (k.g > best) { best = k.g; col = uGrass; kind = 1; }
+  if (k.b > best) { best = k.b; col = uWoods; kind = 2; }
+  if (k.a > best) { best = k.a; col = uScrub; kind = 3; }
+  vec2 uv = (vGround - uFrame.xy) / uFrame.zw, w = fwidth(vGround);
+  // not one flat colour: soft patches of a second shade (lighter strips in the fields, greener
+  // grass in the scrub and the meadows), and small bushes dotted over the scrub
+  float n = gNoise(vGround / ${num(LD.patch)}) * 0.82 + gNoise(vGround / ${num(LD.patch / 3)}) * 0.18;
+  float patchy = step(${num(LD.patchShare)}, n);
+  if (kind == 0) col = mix(col, uFieldAlt, patchy);
+  else if (kind == 1) col = mix(col, uLawn, patchy);
+  else if (kind == 3) {
+    col = mix(col, uGrass, patchy);
+    vec2 bc = floor(vGround / ${num(LD.bushCell)}), bo = (bc + 0.2 + 0.6 * vec2(gHash(bc + 3.1), gHash(bc + 7.7))) * ${num(LD.bushCell)};
+    if (min(w.x, w.y) < 1.2 && gHash(bc) < ${num(LD.bushes)} && length(vGround - bo) < ${num(LD.bushSize)}) col = uWoods;
+  }
+  // gardens round the buildings (one lawn far out), a lawn along the lake (but not right by buildings)
+  if (max(w.x, w.y) > ${CONFIG.gardens.farOut.toFixed(1)}) col = mix(col, uGarden, step(0.5, texture2D(uTown, uv).r));
+  else { vec4 gd = gGarden(vGround, min(w.x, w.y)); col = mix(col, gd.rgb, gd.a); }
   col = mix(col, uLawn, step(0.5, texture2D(uLakeside, uv).r) * (1.0 - step(0.5, texture2D(uBuilt, uv).r)));
   diffuseColor.rgb = col;
 }`);
@@ -199,6 +223,7 @@ export function buildGround(world, mood, terrain) {
     lakeside: softMap(F, scale, (g, X, Z) => { g.lineWidth = (2 * S.lakeside) / scale; lakeOutline(g, X, Z); g.stroke(); }, 1)
   } : null;
   const landMat = landMaterial(terrain, masks, F);
+  const gardens = masks ? makeGardens(masks, F) : null;   // where the garden trees go (props.js)
   // the land is not drawn inside the lake outline (stencil bit 1, see area()), so the shore is the
   // mapped shoreline, not wherever the ground's triangles happen to cross the water level
   Object.assign(landMat, {
@@ -275,7 +300,7 @@ export function buildGround(world, mood, terrain) {
   if (streams) group.add(new THREE.Mesh(streams, lambert('stream')));
 
   return {
-    group,
+    group, gardens,
     update(t) { water.uniforms.uTime.value = t; },
     // The lamps' light on the water: their positions blurred into a soft map.
     setLights(lamps) {

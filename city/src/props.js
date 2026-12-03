@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { rng, pick } from './random.js';
 import { tint } from './tints.js';
-import { pointInPolygon, distToSegment, signedArea } from './project.js';
+import { pointInPolygon, distToSegment, signedArea, theatreCircle } from './project.js';
 
 const tmp = new THREE.Object3D(), col = new THREE.Color();
 
@@ -44,14 +44,15 @@ function glowTexture() {
   return t;
 }
 
-export function buildProps(world, roads, roofSpots, mood, terrain, shore = { trees: [], lamps: [], walks: [] }) {
+export function buildProps(world, roads, roofSpots, mood, terrain, shore = { trees: [], lamps: [], walks: [], isWet: null }) {
   const G = terrain.heightAt;
   const P = CONFIG.props, group = new THREE.Group(), r = rng(1234);
 
   // ---- what is already taken: buildings and all roads ----
   const CELL = 20, bgrid = new Map(), sgrid = new Map();
   const cells = (x0, z0, x1, z1, f) => { for (let cx = Math.floor(x0 / CELL); cx <= Math.floor(x1 / CELL); cx++) for (let cz = Math.floor(z0 / CELL); cz <= Math.floor(z1 / CELL); cz++) f(cx + ',' + cz); };
-  for (const b of [...world.buildings, ...(world.theatres ?? [])]) {
+  const theatres = (world.theatres ?? []).map((t) => theatreCircle(t));   // round, as buildings.js draws them
+  for (const b of [...world.buildings, ...theatres.map((t) => ({ pts: t.ring }))]) {
     const xs = b.pts.map((p) => p[0]), zs = b.pts.map((p) => p[1]);
     cells(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), (k) => { if (!bgrid.has(k)) bgrid.set(k, []); bgrid.get(k).push(b.pts); });
   }
@@ -63,7 +64,11 @@ export function buildProps(world, roads, roofSpots, mood, terrain, shore = { tre
   const at = (x, z) => Math.floor(x / CELL) + ',' + Math.floor(z / CELL);
   const inBuilding = (x, z) => (bgrid.get(at(x, z)) ?? []).some((pts) => pointInPolygon(x, z, pts));
   const onPaving = (x, z, pad = 0.5) => (sgrid.get(at(x, z)) ?? []).some((s) => distToSegment(x, z, s.ax, s.az, s.bx, s.bz) < s.w / 2 + pad);
-  const free = (x, z) => !inBuilding(x, z) && !onPaving(x, z);
+  const blocked = world.blocked ?? [];             // terraces of the places (places.js)
+  // no tree, lamp or car on the lake: the point and a little round it must be dry
+  const wet = shore.isWet ?? (() => false), M = P.shoreMargin;
+  const dry = (x, z) => !wet(x, z) && !wet(x + M, z) && !wet(x - M, z) && !wet(x, z + M) && !wet(x, z - M);
+  const free = (x, z) => dry(x, z) && !inBuilding(x, z) && !onPaving(x, z) && !blocked.some((pts) => pointInPolygon(x, z, pts));
   // is any building within about d metres? (lamps only light streets where people live)
   const nearBuilding = (x, z, d) => {
     for (let cx = Math.floor((x - d) / CELL); cx <= Math.floor((x + d) / CELL); cx++)
@@ -92,7 +97,7 @@ export function buildProps(world, roads, roofSpots, mood, terrain, shore = { tre
         if (r() < P.aisleFill) aisleCars.push({ x, z, rot: Math.atan2(-uz * side, ux * side) });
       });
       along(pts, side * (K.aisle / 2 + K.carDepth + 0.7), P.lotTreeEvery, (x, z) => {
-        if (inLot(x, z) && !inBuilding(x, z)) lotTrees.push({ x, z, s: 0.85 + r() * 0.3 });
+        if (inLot(x, z) && !inBuilding(x, z) && dry(x, z)) lotTrees.push({ x, z, s: 0.85 + r() * 0.3 });
       });
     }
   }
@@ -116,8 +121,8 @@ export function buildProps(world, roads, roofSpots, mood, terrain, shore = { tre
     }
   }
   trees.push(...lotTrees);
-  for (const t of roads.roadTrees) if (!inBuilding(t.x, t.z) && trees.length < P.maxTrees) trees.push({ x: t.x, z: t.z, s: 0.75 + r() * 0.3 });
-  for (const [x, z] of world.trees) trees.push({ x, z, s: 1.1 });
+  for (const t of roads.roadTrees) if (!inBuilding(t.x, t.z) && dry(t.x, t.z) && trees.length < P.maxTrees) trees.push({ x: t.x, z: t.z, s: 0.75 + r() * 0.3 });
+  for (const [x, z] of world.trees) if (dry(x, z)) trees.push({ x, z, s: 1.1 });
   for (const t of shore.trees) if (free(t.x, t.z) && trees.length < P.maxTrees) trees.push(t);   // the lakeside
   const greens = ['#3a6a40', '#4f7f46', '#5e8c4a', '#2f5a35', '#46743f'];
   const leaf = tint(new THREE.MeshLambertMaterial(), 'leaf'), crownGeo = new THREE.IcosahedronGeometry(1.7, 0);
@@ -134,11 +139,59 @@ export function buildProps(world, roads, roofSpots, mood, terrain, shore = { tre
     (t, o) => { o.position.set(t.x, G(t.x, t.z) + 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
   const woodCrown = instanced(crownGeo, leaf, woods,
     (t, o) => { o.position.set(t.x, G(t.x, t.z) + 3.0 * t.s, t.z); o.scale.set(t.s, t.s * 1.1, t.s); o.rotation.y = t.x * 3.1; }, () => pick(greens, r()));
-  const wild = [woodTrunk, woodCrown, bush].filter(Boolean);
+  // the gardens between the houses (gardens.js): fruit trees in rows in the orchards, now and then
+  // one on a lawn, a yard or bare earth; not on a plot's border, not by a wall, not in a park
+  const GD = CONFIG.gardens, yardTrees = [];
+  if (world.gardens) {
+    const greens = world.green.map((g) => {
+      const xs = g.pts.map((p) => p[0]), zs = g.pts.map((p) => p[1]);
+      return { pts: g.pts, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+    });
+    const inGreen = (x, z) => greens.some((g) => x >= g.x0 && x <= g.x1 && z >= g.z0 && z <= g.z1 && pointInPolygon(x, z, g.pts));
+    const S = GD.treeStep;
+    for (let x = Math.ceil(B.x0 / S) * S; x < B.x1 && yardTrees.length < GD.maxTrees; x += S) for (let z = Math.ceil(B.z0 / S) * S; z < B.z1; z += S) {
+      const at = world.gardens.kindAt(x, z);
+      if (!at || at.edge < 1.5 || r() >= GD.trees[at.kind]) continue;
+      if (!free(x, z) || inLot(x, z) || inGreen(x, z)) continue;
+      if ([[2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]].some(([dx, dz]) => inBuilding(x + dx, z + dz))) continue;
+      yardTrees.push({ x, z, s: at.kind === 2 ? 0.55 + r() * 0.2 : 0.75 + r() * 0.3 });
+    }
+  }
+  const yardTrunk = instanced(trunkGeo, bark, yardTrees,
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 0.9 * t.s, t.z); o.scale.setScalar(t.s); });
+  const yardCrown = instanced(crownGeo, leaf, yardTrees,
+    (t, o) => { o.position.set(t.x, G(t.x, t.z) + 3.0 * t.s, t.z); o.scale.set(t.s * 1.1, t.s, t.s * 1.1); o.rotation.y = t.z * 2.7; }, () => pick(GD.leaves, r()));
+  const wild = [woodTrunk, woodCrown, bush, yardTrunk, yardCrown].filter(Boolean);   // only drawn up close
   for (const m of [trunk, crown, ...wild]) if (m) group.add(m);
 
   // ---- streetlamps: pole, arm, lamp head, glow and a pool of light ----
+  // lamps along the paths through parks, on alternate sides, and in a ring round each open-air theatre
+  const parkLamps = [];
+  const parks = world.green.filter((g) => g.kind === 'park' || g.kind === 'garden').map((g) => {
+    const xs = g.pts.map((p) => p[0]), zs = g.pts.map((p) => p[1]);
+    return { pts: g.pts, x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+  });
+  const inPark = (x, z) => parks.some((g) => x >= g.x0 && x <= g.x1 && z >= g.z0 && z <= g.z1 && pointInPolygon(x, z, g.pts));
+  for (const rd of world.roads) {
+    if (rd.car || rd.aisle || rd.pts.length < 2) continue;
+    let s = 0, next = P.parkLampEvery / 2, side = 1;
+    for (let i = 1; i < rd.pts.length; i++) {
+      const [ax, az] = rd.pts[i - 1], [bx, bz] = rd.pts[i], len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.01) continue;
+      const ux = (bx - ax) / len, uz = (bz - az) / len, o = rd.width / 2 + 0.5;
+      for (; next <= s + len; next += P.parkLampEvery, side = -side) {
+        const q = next - s, x = ax + ux * q - uz * o * side, z = az + uz * q + ux * o * side;
+        if (inPark(x, z) && !inBuilding(x, z) && dry(x, z) && !roads.onAnyRoad(x, z, 1)) parkLamps.push({ x, z, face: [uz * side, -ux * side] });
+      }
+      s += len;
+    }
+  }
+  for (const t of theatres) for (let k = 0; k < P.theatreLamps; k++) {
+    const a = (k / P.theatreLamps) * Math.PI * 2 + 0.3, x = t.cx + Math.cos(a) * (t.R + 1.5), z = t.cz + Math.sin(a) * (t.R + 1.5);
+    if (dry(x, z) && !inBuilding(x, z)) parkLamps.push({ x, z, face: [-Math.cos(a), -Math.sin(a)] });
+  }
   const lamps = shore.lamps.filter((l) => !inBuilding(l.x, l.z))                 // the lakeside promenade
+    .concat(parkLamps)
     .concat(roads.lamps.filter((l) => !inBuilding(l.x, l.z) && nearBuilding(l.x, l.z, P.lampReach))).slice(0, P.maxLamps);
   const H = 5.2, reach = 0.9;
   const head = new THREE.MeshBasicMaterial({ color: '#fff7e6' });
@@ -240,7 +293,7 @@ export function buildProps(world, roads, roofSpots, mood, terrain, shore = { tre
   placePeople(0);
 
   let lampsOn = true, lampPoolsOn = true;
-  const counts = { trees: trees.length + woods.length + bushes.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
+  const counts = { trees: trees.length + woods.length + bushes.length + yardTrees.length, lamps: lamps.length, cars: cars.length, people: people.length, roofProps: roofSpots.length };
   return {
     group, counts, lamps,
     update(dt) { if (walkers?.visible) placePeople(dt); },

@@ -335,7 +335,7 @@ export function buildShore(world, roads, terrain) {
   for (const m of [hull, cabin, roof]) if (m) group.add(m);
 
   return {
-    group, trees, reedLines, lamps, walks,
+    group, trees, reedLines, lamps, walks, isWet,
     counts: { reeds: reeds.length, quay: stretches.flat().filter((p) => p.quay).length * S.step, promenade: walkPts.reduce((n, w) => n + w.length, 0) * S.step },
     setZoom(ppm) {
       if (reedMesh) reedMesh.visible = ppm >= CONFIG.detail.reeds;

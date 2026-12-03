@@ -9,8 +9,9 @@ const R = 6378137, K = (Math.PI / 180) * R;
 export function projection(box) {
   const lat0 = (box.north + box.south) / 2, lon0 = (box.east + box.west) / 2, c = Math.cos((lat0 * Math.PI) / 180);
   const toXZ = (p) => [(p.lon - lon0) * c * K, (lat0 - p.lat) * K];
+  const toLL = (x, z) => ({ lat: lat0 - z / K, lon: lon0 + x / (c * K) });
   const [x0, z0] = toXZ({ lat: box.north, lon: box.west }), [x1, z1] = toXZ({ lat: box.south, lon: box.east });
-  return { toXZ, bounds: { x0, z0, x1, z1, w: x1 - x0, d: z1 - z0 } };
+  return { toXZ, toLL, bounds: { x0, z0, x1, z1, w: x1 - x0, d: z1 - z0 } };
 }
 
 // ---- small geometry helpers ----
@@ -19,6 +20,15 @@ export function signedArea(pts) {
   for (let i = 0; i < pts.length; i++) { const [x1, z1] = pts[i], [x2, z2] = pts[(i + 1) % pts.length]; a += x1 * z2 - x2 * z1; }
   return a / 2;
 }
+// An open-air theatre as a circle round the middle of its mapped outline (mean radius), and that
+// circle as an outline of n points.
+export function theatreCircle(t, n = 32) {
+  const cx = t.pts.reduce((s, p) => s + p[0], 0) / t.pts.length, cz = t.pts.reduce((s, p) => s + p[1], 0) / t.pts.length;
+  const R = t.pts.reduce((s, p) => s + Math.hypot(p[0] - cx, p[1] - cz), 0) / t.pts.length;
+  const ring = Array.from({ length: n }, (_, i) => [cx + Math.cos((i / n) * Math.PI * 2) * R, cz + Math.sin((i / n) * Math.PI * 2) * R]);
+  return { cx, cz, R, ring };
+}
+
 export function pointInPolygon(x, z, pts) {
   let inside = false;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 
-const MAX = 32;
+const MAX = 40;                                       // palette colours at most
 
 const fragment = /* glsl */`
 uniform sampler2D tColor, tDepth;

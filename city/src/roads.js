@@ -183,34 +183,66 @@ export function buildRoads(world, terrain) {
     }
   });
 
-  // zebra crosswalks on each arm of a junction, just outside the crossing road
-  for (const j of world.junctions) {
+  // zebra crosswalks, sparingly, as in the town: only at crossroads of a busier road (tertiary or
+  // more) among buildings, one per crossroads, across its busiest arm, and never two close together
+  // (OpenStreetMap draws one crossroads as several nodes a few metres apart). A crosswalk that would
+  // lie on another road is left out.
+  const near = new Set();                          // 20 m cells with a building in them
+  for (const b of world.buildings) for (const [x, z] of b.pts) near.add(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+  const inTown = (x, z) => {
+    const n = Math.ceil(R.crosswalkTown / CELL);
+    for (let cx = Math.floor(x / CELL) - n; cx <= Math.floor(x / CELL) + n; cx++)
+      for (let cz = Math.floor(z / CELL) - n; cz <= Math.floor(z / CELL) + n; cz++) if (near.has(key(cx, cz))) return true;
+    return false;
+  };
+  const onRoadBut = (x, z, way) => (grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? []).some((s) => {
+    if (s.way === way) return false;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
+    return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t) < s.w / 2;
+  });
+  const BUSY = ['trunk', 'primary', 'secondary', 'tertiary'], zebras = [];
+  const rank = (kind) => (BUSY.includes(kind) ? BUSY.length - BUSY.indexOf(kind) : 0);
+  const busy = (j) => Math.max(...j.arms.map((a) => rank(a.kind)));
+  for (const j of [...world.junctions].sort((p, q) => busy(q) - busy(p))) {
+    if (!busy(j) || !inTown(j.x, j.z) || zebras.some((p) => Math.hypot(p[0] - j.x, p[1] - j.z) < R.crosswalkSpacing)) continue;
     const widest = Math.max(...j.arms.map((a) => a.width));
-    for (const a of j.arms) {
-      if (a.kind === 'service' || !(MAJOR.has(a.kind) || MINOR.has(a.kind))) continue;
+    const arms = j.arms.filter((a) => BUSY.includes(a.kind)).sort((p, q) => q.width - p.width || BUSY.indexOf(p.kind) - BUSY.indexOf(q.kind));
+    for (const a of arms) {
       const others = j.arms.filter((o) => o !== a && Math.abs(o.dx * a.dx + o.dz * a.dz) < 0.9);
       const clear = (others.length ? Math.max(...others.map((o) => o.width)) : widest) / 2 + R.crosswalkGap + R.crosswalkDepth / 2;
       const cx = j.x + a.dx * clear, cz = j.z + a.dz * clear;
       if (Math.abs(cx - B.x0) < 2 || Math.abs(cx - B.x1) < 2 || Math.abs(cz - B.z0) < 2 || Math.abs(cz - B.z1) < 2) continue;
-      const nx = -a.dz, nz = a.dx, d = R.crosswalkDepth / 2;
+      const nx = -a.dz, nz = a.dx, d = R.crosswalkDepth / 2, ends = [-a.width / 2, a.width / 2];
+      if (ends.some((s) => [-d, d].some((e) => onRoadBut(cx + nx * s + a.dx * e, cz + nz * s + a.dz * e, a.way)))) continue;
       for (let s = -a.width / 2 + 0.6; s <= a.width / 2 - 0.4; s += 1.0) {
         const x = cx + nx * s, z = cz + nz * s, hw = 0.25;
         paint.quad([x - a.dx * d + nx * hw, z - a.dz * d + nz * hw], [x + a.dx * d + nx * hw, z + a.dz * d + nz * hw],
                    [x + a.dx * d - nx * hw, z + a.dz * d - nz * hw], [x - a.dx * d - nx * hw, z - a.dz * d - nz * hw], Y.paint);
       }
+      zebras.push([j.x, j.z]);
+      break;
     }
   }
 
+  // The layers are drawn in a fixed order (sidewalks, car-park edges, footpaths, asphalt, aisles,
+  // curbs, paint), each over the ones before, and none writes depth: a strip only follows the ground
+  // at its own points, so on the hills two layers a centimetre apart cross each other and the lower
+  // one would show through the upper in patches. They still hide behind buildings, cars and trees.
   const group = new THREE.Group(), detail = new THREE.Group();   // detail: curbs and paint, hidden when zoomed far out
   group.add(detail);
-  const add = (L, mat, into = group) => { const m = L.mesh(mat); if (m) into.add(m); };
-  add(sidewalk, tileMaterial('sidewalk', 'sidewalkGrout'));
-  add(foot, tileMaterial('foot', 'footGrout'));
-  add(asphalt, tint(new THREE.MeshLambertMaterial(), 'asphalt'));
-  add(lane, tint(new THREE.MeshLambertMaterial(), 'aisle'));
-  add(curb, tint(new THREE.MeshLambertMaterial(), 'curb'), detail);
-  add(paint, new THREE.MeshLambertMaterial({ color: '#e8ecf5' }), detail);
-  add(yellow, new THREE.MeshLambertMaterial({ color: '#e0b040' }), detail);
+  const ORDER = ['sidewalk', 'lotWalk', 'foot', 'asphalt', 'lane', 'curb', 'paint', 'yellow'];
+  const add = (L, name, mat, into = group) => {
+    mat.depthWrite = false;
+    const m = L.mesh(mat);
+    if (m) { m.renderOrder = 1 + ORDER.indexOf(name); into.add(m); }
+  };
+  add(sidewalk, 'sidewalk', tileMaterial('sidewalk', 'sidewalkGrout'));
+  add(foot, 'foot', tileMaterial('foot', 'footGrout'));
+  add(asphalt, 'asphalt', tint(new THREE.MeshLambertMaterial(), 'asphalt'));
+  add(lane, 'lane', tint(new THREE.MeshLambertMaterial(), 'aisle'));
+  add(curb, 'curb', tint(new THREE.MeshLambertMaterial(), 'curb'), detail);
+  add(paint, 'paint', new THREE.MeshLambertMaterial({ color: '#e8ecf5' }), detail);
+  add(yellow, 'yellow', new THREE.MeshLambertMaterial({ color: '#e0b040' }), detail);
 
   // ---- where things stand along the streets ----
   const P = CONFIG.props;
@@ -227,7 +259,7 @@ export function buildRoads(world, terrain) {
       lamps.push({ x, z, face: [dx / d, dz / d] });
     }, 4);
   }
-  add(lotWalk, tileMaterial('sidewalk', 'sidewalkGrout'));
+  add(lotWalk, 'lotWalk', tileMaterial('sidewalk', 'sidewalkGrout'));
   // aisles, for the cars and the tree rows between the bays (props.js)
   const aisles = roads.filter((r) => r.aisle).map((r) => r.pts);
   car.forEach((r, ri) => {
@@ -238,7 +270,7 @@ export function buildRoads(world, terrain) {
       walk(r.pts, 0, P.lampEvery, (x, z, ux, uz) => {
         side = -side;
         const px = x - uz * edge * side, pz = z + ux * edge * side;
-        if (!onOtherRoad(px, pz, ri, 0.5)) lamps.push({ x: px, z: pz, face: [uz * side, -ux * side] });
+        if (!onOtherRoad(px, pz, ri, R.lampClear)) lamps.push({ x: px, z: pz, face: [uz * side, -ux * side] });
       }, P.lampEvery * r1());
       if (MAJOR.has(r.kind)) {
         for (const s of [-1, 1]) walk(r.pts, s * (r.width / 2 + r.walk - 0.9), P.roadTreeEvery, (x, z) => {
@@ -259,5 +291,5 @@ export function buildRoads(world, terrain) {
     }
   });
 
-  return { group, detail, lamps, roadTrees, parked, walks, aisles, onAnyRoad };
+  return { group, detail, lamps, roadTrees, parked, walks, aisles, onAnyRoad, crosswalks: zebras.length };
 }

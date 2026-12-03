@@ -98,7 +98,7 @@ export function createCamera(canvas) {
     onZoom(f) { onChange = f; },
     get pixelsPerMetre() { return ppm(); },
     // jump to a point of the map (metres) and a zoom step
-    lookAt(x, z) { target.set(x, 0, z); clampTarget(); },
+    lookAt(x, z, y = 0) { target.set(x, y, z); clampTarget(); },   // y: the ground there, so the point is in the middle
     zoomTo(i) { zoomIndex = Math.max(0, Math.min(C.zooms.length - 1, i)); frame(); onChange(); },
     update(dt) {
       const k = Math.min(1, dt / CONFIG.camera.turnTime * 4);

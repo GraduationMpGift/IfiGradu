@@ -28,7 +28,185 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
   position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 12px 16px;
   background: var(--panel); border: 2px solid var(--edge); max-width: calc(100% - 32px); text-align: center;
 }
-#info { position: fixed; top: 8px; left: 12px; right: 12px; font-size: 11px; opacity: 0.7; pointer-events: none; }
-#credit { position: fixed; top: 8px; right: 12px; font-size: 11px; opacity: 0.75; }
-#credit a { color: inherit; }
-@media (max-width: 520px) { #info { top: 26px; } }
+/* map coordinates next to the mouse, so a screenshot says where it is */
+#where {
+  position: fixed; left: 0; top: 0; padding: 2px 6px; font-size: 11px; white-space: nowrap; pointer-events: none;
+  background: var(--panel); border: 1px solid var(--edge);
+}
+/* the contributors window */
+#contributors { position: fixed; z-index: 8; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.35); }
+#contributors[hidden] { display: none; }
+#contributors .window {
+  width: min(560px, 100%); max-height: calc(100% - 32px); overflow: auto; background: var(--panel); border: 2px solid var(--edge);
+  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.45); user-select: text; -webkit-user-select: text;
+}
+#contributors .bar { display: flex; justify-content: space-between; align-items: center; padding: 6px 6px 6px 12px; border-bottom: 2px solid var(--edge); font-size: 16px; }
+#contributors .bar button { min-width: 36px; height: 36px; font-size: 16px; padding: 0; }
+#contributors dl { margin: 0; padding: 8px 12px 12px; font-size: 13px; }
+#contributors dt { margin-top: 10px; color: var(--on); }
+#contributors dd { margin: 2px 0 0; }
+#contributors a { color: inherit; }
+
+/* ---- memory spots: a little yellow "!" bobbing over each one (memories.js) ---- */
+#spots { position: fixed; inset: 0; pointer-events: none; overflow: hidden; --size: 1; }
+#spots .spot {
+  position: absolute; left: 0; top: 0; width: 0; height: 0; min-width: 0; padding: 0; border: 0;
+  background: none; box-shadow: none; pointer-events: none;
+}
+#spots .spot[hidden] { display: none; }
+#spots .spot img {
+  position: absolute; left: calc(-10.5px * var(--size)); bottom: calc(12px * var(--size) + var(--lift, 0px));
+  width: calc(21px * var(--size)); height: calc(45px * var(--size)); image-rendering: pixelated;
+  pointer-events: auto; cursor: pointer; transform-origin: 50% 100%;
+  filter: drop-shadow(0 0 calc(6px * var(--size)) rgba(255, 214, 64, 0.7));
+  animation: bob 2.6s ease-in-out infinite; animation-delay: var(--delay); transition: scale 0.15s;
+}
+#spots .spot .shadow {
+  position: absolute; left: calc(-9px * var(--size)); top: calc(-3px * var(--size));
+  width: calc(18px * var(--size)); height: calc(6px * var(--size)); border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35); animation: breathe 2.6s ease-in-out infinite; animation-delay: var(--delay);
+}
+#spots .spot:hover img, #spots .spot:focus-visible img { scale: 1.18; }
+#spots .spot.seen img { filter: saturate(0.5) brightness(0.92) drop-shadow(0 0 calc(3px * var(--size)) rgba(255, 214, 64, 0.35)); }
+@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(calc(-10px * var(--size))); } }
+@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.7); opacity: 0.6; } }
+
+/* ---- the memory window: a card with a text and polaroids (viewer.js) ---- */
+#memory {
+  --hand: "Segoe Print", "Bradley Hand", "Comic Sans MS", "Chalkboard SE", cursive;
+  --paper: #fbf4e4; --ink-warm: #3a2614; --red: #b8332c;
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 12px;
+  background: rgba(7, 10, 23, 0.55); animation: fade 0.25s ease-out;
+}
+#memory[hidden] { display: none; }
+#memory figure { margin: 0; }
+#memory .card {
+  position: relative; width: min(780px, 100%); max-height: 100%; overflow: auto; touch-action: pan-y;
+  padding: 22px 56px 24px; background: var(--paper); color: var(--ink-warm); border-radius: 14px; text-align: center;
+  box-shadow: 0 8px 0 rgba(0, 0, 0, 0.25), 0 20px 50px rgba(0, 0, 0, 0.45);
+  animation: pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); user-select: text; -webkit-user-select: text;
+}
+#memory .title { margin: 6px 0 6px; font: 700 24px/1.2 var(--hand); color: var(--red); }
+#memory .text { margin: 0 auto 10px; max-width: 540px; font: 17px/1.45 var(--hand); white-space: pre-line; }
+#memory .loading { font: 28px var(--hand); margin: 30px; }
+#memory .polaroids { display: flex; justify-content: center; padding: 12px 0 6px; }
+#memory .polaroid {
+  position: relative; margin: 0 -8px; width: min(210px, 27vw); padding: 8px 8px 0; background: #fff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28); transform: rotate(var(--tilt)); cursor: zoom-in;
+  animation: drop 0.55s cubic-bezier(0.2, 1.3, 0.4, 1) backwards; animation-delay: var(--delay); transition: transform 0.2s;
+}
+#memory .polaroid:hover { transform: rotate(0deg) translateY(-6px) scale(1.06); z-index: 1; }
+#memory .photo { aspect-ratio: 1; background: #e7e1d5; overflow: hidden; }
+#memory .photo img, #memory .photo video { width: 100%; height: 100%; object-fit: cover; display: block; }
+#memory .photo .missing { display: flex; height: 100%; align-items: center; justify-content: center; font: 40px var(--hand); color: #b9b0a0; }
+#memory figcaption { min-height: 32px; padding: 6px 2px 8px; font: 14px/1.2 var(--hand); color: var(--ink-warm); }
+#memory .arrow, #memory .close {
+  min-width: 0; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%;
+  background: #f5c66b; color: var(--ink-warm); font: 700 26px/1 system-ui, sans-serif; box-shadow: 0 3px 0 #b8553a;
+}
+#memory .arrow:active, #memory .close:active { transform: translateY(2px); box-shadow: 0 1px 0 #b8553a; }
+#memory .card .arrow { position: absolute; top: 58%; }
+#memory .card .prev { left: 8px; }
+#memory .card .next { right: 8px; }
+#memory .close { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; font-size: 18px; background: #e8e2d6; box-shadow: 0 3px 0 #aca69d; }
+/* one polaroid up close */
+#memory .inspect {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px 64px;
+  background: rgba(7, 10, 23, 0.75); animation: fade 0.2s ease-out;
+}
+#memory .inspect[hidden] { display: none; }
+#memory .polaroid.big {
+  width: auto; max-width: min(640px, 100%); margin: 0; padding: 12px 12px 0; cursor: default; transform: rotate(var(--tilt));
+  animation: lift 0.35s cubic-bezier(0.2, 1.3, 0.4, 1);
+}
+#memory .polaroid.big:hover { transform: rotate(var(--tilt)); }
+#memory .big .photo { aspect-ratio: auto; background: #111; display: flex; justify-content: center; }
+#memory .big .photo img, #memory .big .photo video { width: auto; max-width: 100%; height: auto; max-height: 68vh; object-fit: contain; }
+#memory .big .photo .missing { width: min(60vmin, 480px); height: min(60vmin, 480px); }
+#memory .big figcaption { font-size: 18px; min-height: 40px; }
+#memory .inspect .arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; }
+#memory .inspect .arrow:active { transform: translateY(calc(-50% + 2px)); }
+#memory .inspect .prev { left: 10px; }
+#memory .inspect .next { right: 10px; }
+#memory .inspect .close { top: 14px; right: 14px; }
+#memory .count { position: absolute; bottom: 14px; left: 0; right: 0; color: #fbf4e4; font: 16px var(--hand); pointer-events: none; }
+@media (max-width: 520px) {
+  #memory .card { padding: 18px 40px 20px; }
+  #memory .card .arrow { width: 34px; height: 34px; font-size: 22px; }
+  #memory .card .prev { left: 4px; } #memory .card .next { right: 4px; }
+  #memory .inspect { padding: 16px 52px; }
+}
+@keyframes fade { from { opacity: 0; } }
+@keyframes pop { from { transform: scale(0.85); opacity: 0; } }
+@keyframes drop { from { transform: translateY(-40px) rotate(calc(var(--tilt) * -2)); opacity: 0; } }
+@keyframes lift { from { transform: scale(0.7) rotate(calc(var(--tilt) * 4)); opacity: 0; } }
+
+/* ---- the music player in the top right corner (music.js) ---- */
+#music {
+  position: fixed; z-index: 5; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
+  width: min(340px, calc(100% - 24px)); display: flex; gap: 10px; padding: 8px;
+  background: var(--panel); border: 2px solid var(--edge); box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+#music button.cover {
+  position: relative; flex: none; width: 78px; height: 78px; min-width: 0; padding: 0; border: 2px solid var(--edge); background: rgba(0, 0, 0, 0.3);
+  display: flex; align-items: center; justify-content: center; font-size: 30px; color: var(--on); overflow: hidden;
+  box-shadow: none; cursor: default;
+}
+#music button.cover:active { transform: none; }
+#music .cover .badge { display: none; }
+#music .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#music.playing button.cover { border-color: var(--on); }
+#music .body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
+#music .top { display: flex; align-items: flex-start; gap: 6px; }
+#music .fold { display: none; }
+#music .name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 13px; }
+#music .name span { display: inline-block; }
+#music .name span.long { animation: slide var(--speed) ease-in-out infinite alternate; }
+#music.empty .name { white-space: normal; font-size: 12px; opacity: 0.75; }
+@keyframes slide { 0%, 15% { transform: translateX(0); } 85%, 100% { transform: translateX(var(--shift)); } }
+#music .seek { display: flex; align-items: center; gap: 6px; font-size: 11px; opacity: 0.9; }
+#music .row { display: flex; align-items: center; gap: 4px; }
+#music button {
+  min-width: 30px; height: 28px; padding: 0 4px; font-size: 14px; border-width: 2px; box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.45);
+  font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", system-ui, sans-serif;
+}
+#music button.play { min-width: 36px; color: var(--on); border-color: var(--on); }
+#music button:disabled { opacity: 0.4; cursor: default; }
+#music button.mute { margin-left: 6px; border: 0; background: none; box-shadow: none; min-width: 22px; padding: 0; }
+/* the two sliders, drawn square and flat to match the buttons */
+#music input[type="range"] {
+  --fill: 0%; flex: 1; min-width: 0; height: 16px; margin: 0; background: none; cursor: pointer;
+  -webkit-appearance: none; appearance: none; touch-action: none;
+}
+#music input[type="range"]:disabled { opacity: 0.4; cursor: default; }
+#music input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px; border: 1px solid var(--edge);
+  background: linear-gradient(to right, var(--on) var(--fill), rgba(0, 0, 0, 0.35) var(--fill));
+}
+#music input[type="range"]::-moz-range-track { height: 6px; border: 1px solid var(--edge); background: rgba(0, 0, 0, 0.35); }
+#music input[type="range"]::-moz-range-progress { height: 6px; background: var(--on); }
+#music input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 10px; height: 14px; margin-top: -5px; border: 2px solid var(--edge); border-radius: 0; background: var(--ink);
+}
+#music input[type="range"]::-moz-range-thumb { width: 6px; height: 10px; border: 2px solid var(--edge); border-radius: 0; background: var(--ink); }
+#music .vol { flex: 0 1 70px; }
+/* on a phone: folded, only the cover is in the corner; open, the whole player with finger-sized controls */
+#music.phone:not(.open) { width: auto; padding: 4px; }
+#music.phone:not(.open) .body { display: none; }
+#music.phone button.cover { width: 52px; height: 52px; cursor: pointer; }
+#music.phone:not(.open) .cover .badge {
+  display: block; position: absolute; right: 0; bottom: 0; padding: 1px 4px; font: 11px/1.2 system-ui, sans-serif;
+  background: var(--panel); color: var(--on); border-top: 2px solid var(--edge); border-left: 2px solid var(--edge);
+}
+#music.phone.playing:not(.open) .cover .badge { animation: beat 1s ease-in-out infinite; }
+@keyframes beat { 50% { transform: scale(1.25); } }
+#music.phone.open { width: calc(100% - 24px); gap: 10px; padding: 8px; }
+#music.phone.open .fold { display: block; flex: none; min-width: 32px; height: 32px; padding: 0; font-size: 14px; }
+#music.phone.open .name { font-size: 14px; line-height: 32px; }
+#music.phone.open .seek { font-size: 12px; }
+#music.phone.open .row { gap: 6px; }
+#music.phone.open .row button { min-width: 42px; height: 40px; font-size: 18px; }
+#music.phone.open .row button.mute { min-width: 28px; }
+#music.phone.open input[type="range"] { height: 28px; }
+#music.phone.open input[type="range"]::-webkit-slider-thumb { width: 16px; height: 22px; margin-top: -9px; }
+#music.phone.open input[type="range"]::-moz-range-thumb { width: 12px; height: 18px; }

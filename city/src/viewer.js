@@ -1,0 +1,134 @@
+// The memory window: a card with a title, a short text and polaroids spread out on it. A click on
+// a polaroid (or the arrows) lifts it up big, to look at closely; the arrows go to the next one.
+// Photos and videos are found by name in the memory's folder: 1, 2, 3 ... with any picture or video
+// ending, so swapping a .jpg for an .mp4 needs no other change. Videos play silent, in a loop.
+import { CONFIG } from './config.js';
+
+const ENDINGS = ['mp4', 'webm', 'mov', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
+let root, card, inspect, current = null, index = 0;
+
+// The first file named n.<ending> in dir that the server really has (a missing file in the dev
+// server comes back as the page itself, so the type is checked too).
+async function find(dir, n) {
+  const names = ENDINGS.flatMap((e) => [`${n}.${e}`, `${n}.${e.toUpperCase()}`]);
+  const found = await Promise.all(names.map((name) => fetch(dir + name, { method: 'HEAD' })
+    .then((r) => { const type = r.headers.get('content-type') ?? ''; return r.ok && /^(image|video)\//.test(type) ? type : null; })
+    .catch(() => null)));
+  const i = found.findIndex(Boolean);
+  return i < 0 ? null : { src: dir + names[i], video: found[i].startsWith('video/') };
+}
+
+function el(tag, cls, parent, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  parent?.appendChild(e);
+  return e;
+}
+function media(item) {
+  if (!item) { const e = el('div', 'missing', null, '?'); return e; }
+  if (item.video) {
+    const v = el('video');
+    Object.assign(v, { src: item.src, muted: true, loop: true, autoplay: true, playsInline: true, preload: 'auto' });
+    v.setAttribute('muted', ''); v.setAttribute('playsinline', '');
+    v.play?.().catch(() => {});
+    return v;
+  }
+  const img = el('img'); img.src = item.src; img.alt = ''; img.draggable = false;
+  return img;
+}
+
+function build() {
+  root = el('div', '', document.body);
+  root.id = 'memory'; root.hidden = true;
+  root.setAttribute('role', 'dialog'); root.setAttribute('aria-modal', 'true');
+  card = el('div', 'card', root);
+  inspect = el('div', 'inspect', root);
+  inspect.hidden = true;
+  root.addEventListener('click', (e) => {
+    if (e.target === root) close();
+    else if (e.target === inspect) showInspect(-1);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (root.hidden) return;
+    if (e.key === 'Escape') { if (!inspect.hidden) showInspect(-1); else close(); }
+    else if (e.key === 'ArrowRight') step(1);
+    else if (e.key === 'ArrowLeft') step(-1);
+    e.stopPropagation();
+  }, true);
+}
+
+function close() {
+  root.hidden = true; inspect.hidden = true;
+  for (const v of root.querySelectorAll('video')) v.pause();
+  card.replaceChildren(); inspect.replaceChildren();
+  current = null;
+}
+
+// arrows: from the card they open the first polaroid; up close they go round
+function step(d) {
+  if (!current) return;
+  const n = current.items.length;
+  if (inspect.hidden) showInspect(d > 0 ? 0 : n - 1);
+  else showInspect((index + d + n) % n);
+}
+
+function arrows(parent) {
+  const prev = el('button', 'arrow prev', parent, '‹'), next = el('button', 'arrow next', parent, '›');
+  prev.setAttribute('aria-label', 'previous'); next.setAttribute('aria-label', 'next');
+  prev.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
+  next.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
+}
+
+// i < 0 goes back to the card
+function showInspect(i) {
+  for (const v of inspect.querySelectorAll('video')) v.pause();
+  inspect.replaceChildren();
+  if (i < 0) { inspect.hidden = true; return; }
+  index = i;
+  const { items, captions } = current;
+  const big = el('figure', 'polaroid big', inspect);
+  big.style.setProperty('--tilt', `${[-2, 1.5, -1, 2][i % 4]}deg`);
+  el('div', 'photo', big).appendChild(media(items[i]));
+  el('figcaption', '', big, captions[i] ?? '');
+  arrows(inspect);
+  el('div', 'count', inspect, `${i + 1} / ${items.length}`);
+  const back = el('button', 'close', inspect, '✕');
+  back.setAttribute('aria-label', 'back');
+  back.addEventListener('click', (e) => { e.stopPropagation(); showInspect(-1); });
+  inspect.hidden = false;
+}
+
+// Open the memory in folder dir (ending in /); photo (1, 2, ...) opens that polaroid up close.
+export async function openMemory(dir, photo = 0) {
+  if (!root) build();
+  close();
+  root.hidden = false;
+  card.replaceChildren(el('p', 'loading', null, '…'));
+  let info = {};
+  try { const r = await fetch(dir + 'memory.json'); if (r.ok) info = await r.json(); } catch { /* no text: just the pictures */ }
+  const count = info.count ?? CONFIG.memories.polaroids;
+  const items = await Promise.all(Array.from({ length: count }, (_, k) => find(dir, k + 1)));
+  if (root.hidden) return;                                   // closed while loading
+  current = { items, captions: info.captions ?? [] };
+  card.replaceChildren();
+  const shut = el('button', 'close', card, '✕');
+  shut.setAttribute('aria-label', 'close');
+  shut.addEventListener('click', close);
+  el('h2', 'title', card, info.title ?? '');
+  if (info.text) el('p', 'text', card, info.text);
+  const row = el('div', 'polaroids', card);
+  items.forEach((item, i) => {
+    const p = el('figure', 'polaroid', row);
+    p.style.setProperty('--tilt', `${[-7, 2.5, 8, -4, 5][i % 5]}deg`);
+    p.style.setProperty('--delay', `${0.08 + i * 0.12}s`);
+    el('div', 'photo', p).appendChild(media(item));
+    el('figcaption', '', p, current.captions[i] ?? '');
+    p.addEventListener('click', () => showInspect(i));
+  });
+  arrows(card);
+  shut.focus();
+  if (photo > 0) showInspect(Math.min(photo, items.length) - 1);
+}
+
+export function memoryOpen() { return !!root && !root.hidden; }
