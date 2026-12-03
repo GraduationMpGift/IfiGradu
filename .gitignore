@@ -1,0 +1,3 @@
+# re-downloadable caches used by city/tools/terrain.mjs (npm run terrain); kept on disk, not in git
+reference/dem/*.tif
+reference/satellite/tiles/

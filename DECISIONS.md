@@ -1,8 +1,7 @@
 # Decisions
 
 What we decided for the Kastoria project, and why, newest state first. The working code lives in
-`city/` (see `city/README.md`). `BUILD_GUIDE.md` and the root `README.md` describe the earlier
-walking game and are out of date where they disagree with this file.
+`city/` (see `city/README.md`). The earlier walking game was removed on 2026-12-03.
 
 ## Where we are now (2026-11-26)
 
@@ -199,5 +198,3 @@ shore ruined. Reference: aerial and street photos of Μεγ. Αλεξάνδρο�
 - The land cover is sorted from satellite colours by simple thresholds (`CONFIG.terrain.landcover`); some fields may be called scrub or the other way round.
 - Quay or reeds is decided by how close a road is; check the real shore in places (and whether the four mapped reed beds should be used).
 - The credit line at the top is long; check it on a phone.
-- `BUILD_GUIDE.md` and the root `README.md` still describe the old walking game.
-- Nothing is committed yet.
