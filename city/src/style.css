@@ -85,6 +85,7 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
   padding: 22px 56px 24px; background: var(--paper); color: var(--ink-warm); border-radius: 14px; text-align: center;
   box-shadow: 0 8px 0 rgba(0, 0, 0, 0.25), 0 20px 50px rgba(0, 0, 0, 0.45);
   animation: pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); user-select: text; -webkit-user-select: text;
+  isolation: isolate;                 /* a lifted polaroid stays inside the card, under the big view */
 }
 #memory .title { margin: 6px 0 6px; font: 700 24px/1.2 var(--hand); color: var(--red); }
 #memory .text { margin: 0 auto 10px; max-width: 540px; font: 17px/1.45 var(--hand); white-space: pre-line; }
@@ -95,7 +96,8 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28); transform: rotate(var(--tilt)); cursor: zoom-in;
   animation: drop 0.55s cubic-bezier(0.2, 1.3, 0.4, 1) backwards; animation-delay: var(--delay); transition: transform 0.2s;
 }
-#memory .polaroid:hover { transform: rotate(0deg) translateY(-6px) scale(1.06); z-index: 1; }
+/* the lift only where there is a real mouse: on a phone a tap would leave it stuck */
+@media (hover: hover) { #memory .polaroid:not(.big):hover { transform: rotate(0deg) translateY(-6px) scale(1.06); z-index: 1; } }
 #memory .photo { aspect-ratio: 1; background: #e7e1d5; overflow: hidden; }
 #memory .photo img, #memory .photo video { width: 100%; height: 100%; object-fit: cover; display: block; }
 #memory .photo .missing { display: flex; height: 100%; align-items: center; justify-content: center; font: 40px var(--hand); color: #b9b0a0; }
@@ -111,7 +113,7 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 #memory .close { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; font-size: 18px; background: #e8e2d6; box-shadow: 0 3px 0 #aca69d; }
 /* one polaroid up close */
 #memory .inspect {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px 64px;
+  position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; padding: 16px 64px;
   background: rgba(7, 10, 23, 0.75); animation: fade 0.2s ease-out;
 }
 #memory .inspect[hidden] { display: none; }
@@ -119,7 +121,6 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
   width: auto; max-width: min(640px, 100%); margin: 0; padding: 12px 12px 0; cursor: default; transform: rotate(var(--tilt));
   animation: lift 0.35s cubic-bezier(0.2, 1.3, 0.4, 1);
 }
-#memory .polaroid.big:hover { transform: rotate(var(--tilt)); }
 #memory .big .photo { aspect-ratio: auto; background: #111; display: flex; justify-content: center; }
 #memory .big .photo img, #memory .big .photo video { width: auto; max-width: 100%; height: auto; max-height: 68vh; object-fit: contain; }
 #memory .big .photo .missing { width: min(60vmin, 480px); height: min(60vmin, 480px); }
