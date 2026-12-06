@@ -8,14 +8,21 @@ const ENDINGS = ['mp4', 'webm', 'mov', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
 let root, card, inspect, current = null, index = 0;
 
 // The first file named n.<ending> in dir that the server really has (a missing file in the dev
-// server comes back as the page itself, so the type is checked too).
+// server comes back as the page itself, so the type is checked too). The server is always asked
+// (no-cache) and the file's version goes on its address, so a replaced photo shows at once instead
+// of the copy the browser kept (GitHub Pages lets browsers keep files for 10 minutes).
 async function find(dir, n) {
   const names = ENDINGS.flatMap((e) => [`${n}.${e}`, `${n}.${e.toUpperCase()}`]);
-  const found = await Promise.all(names.map((name) => fetch(dir + name, { method: 'HEAD' })
-    .then((r) => { const type = r.headers.get('content-type') ?? ''; return r.ok && /^(image|video)\//.test(type) ? type : null; })
+  const found = await Promise.all(names.map((name) => fetch(dir + name, { method: 'HEAD', cache: 'no-cache' })
+    .then((r) => {
+      const type = r.headers.get('content-type') ?? '';
+      if (!r.ok || !/^(image|video)\//.test(type)) return null;
+      return { type, v: (r.headers.get('etag') ?? r.headers.get('last-modified') ?? '').replace(/[^\w.-]/g, '') };
+    })
     .catch(() => null)));
   const i = found.findIndex(Boolean);
-  return i < 0 ? null : { src: dir + names[i], video: found[i].startsWith('video/') };
+  if (i < 0) return null;
+  return { src: dir + names[i] + (found[i].v ? `?v=${found[i].v}` : ''), video: found[i].type.startsWith('video/') };
 }
 
 function el(tag, cls, parent, text) {
@@ -107,7 +114,7 @@ export async function openMemory(dir, photo = 0) {
   root.hidden = false;
   card.replaceChildren(el('p', 'loading', null, '…'));
   let info = {};
-  try { const r = await fetch(dir + 'memory.json'); if (r.ok) info = await r.json(); } catch { /* no text: just the pictures */ }
+  try { const r = await fetch(dir + 'memory.json', { cache: 'no-cache' }); if (r.ok) info = await r.json(); } catch { /* no text: just the pictures */ }
   const count = info.count ?? CONFIG.memories.polaroids;
   const items = await Promise.all(Array.from({ length: count }, (_, k) => find(dir, k + 1)));
   if (root.hidden) return;                                   // closed while loading

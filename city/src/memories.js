@@ -80,7 +80,7 @@ export function createMemorySpots() {
     showLock();
   };
 
-  fetch(BASE + 'spots.json').then((r) => r.json()).then((list) => {
+  fetch(BASE + 'spots.json', { cache: 'no-cache' }).then((r) => r.json()).then((list) => {
     spots = (list.spots ?? []).map((s, i) => {
       const el = document.createElement('button');
       el.className = 'spot' + (seen.has(s.folder) ? ' seen' : '');
