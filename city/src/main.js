@@ -1,5 +1,8 @@
 // Boot, the area being shown, day and night, and the main loop.
 import * as THREE from 'three';
+// the handwriting on the memory cards: a font with real Greek letters, shipped with the page so every
+// phone shows the same (the system handwriting fonts have no Greek, or a poor one)
+import '@fontsource/mansalva/400.css';           // each letter set with its range: the browser fetches only Greek + Latin
 import './style.css';
 import { CONFIG } from './config.js';
 import { AREAS, squareAt } from './areas.js';

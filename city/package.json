@@ -11,6 +11,7 @@
     "terrain": "node tools/terrain.mjs"
   },
   "dependencies": {
+    "@fontsource/mansalva": "5.3.0",
     "three": "0.170.0"
   },
   "devDependencies": {

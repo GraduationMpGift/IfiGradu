@@ -46,6 +46,8 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 #contributors dt { margin-top: 10px; color: var(--on); }
 #contributors dd { margin: 2px 0 0; }
 #contributors a { color: inherit; }
+#contributors #songs ul { margin: 2px 0 6px; padding-left: 18px; }
+#contributors #songs span { opacity: 0.75; font-size: 12px; }
 
 /* ---- memory spots: a little yellow "!" bobbing over each one (memories.js) ---- */
 #spots { position: fixed; inset: 0; pointer-events: none; overflow: hidden; --size: 1; }
@@ -85,7 +87,7 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 
 /* ---- the memory window: a card with a text and polaroids (viewer.js) ---- */
 #memory {
-  --hand: "Segoe Print", "Bradley Hand", "Comic Sans MS", "Chalkboard SE", cursive;
+  --hand: "Mansalva", "Segoe Print", "Comic Sans MS", cursive;   /* Mansalva: real Greek letters (main.js) */
   --paper: #fbf4e4; --ink-warm: #3a2614; --red: #b8332c;
   position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 12px;
   background: rgba(7, 10, 23, 0.55); animation: fade 0.25s ease-out;
@@ -99,7 +101,7 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
   animation: pop 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); user-select: text; -webkit-user-select: text;
   isolation: isolate;                 /* a lifted polaroid stays inside the card, under the big view */
 }
-#memory .title { margin: 6px 0 6px; font: 700 24px/1.2 var(--hand); color: var(--red); }
+#memory .title { margin: 6px 0 6px; font: 400 27px/1.2 var(--hand); color: var(--red); }   /* the font has one weight: no fake bold */
 #memory .text { margin: 0 auto 10px; max-width: 540px; font: 17px/1.45 var(--hand); white-space: pre-line; }
 /* a memory with only text ("count": 0): the words alone in the middle of the card, a little bigger */
 #memory .card.note { width: min(560px, 100%); min-height: 240px; display: flex; flex-direction: column; justify-content: center; padding: 40px 48px; }

@@ -14,7 +14,20 @@ const time = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.f
 function load(key, fallback) { try { const v = parseFloat(localStorage.getItem(key)); return Number.isFinite(v) ? v : fallback; } catch { return fallback; } }
 function save(key, v) { try { localStorage.setItem(key, String(v)); } catch { /* private window: fine */ } }
 
+// the songs in the contributors window, made from the same list, so the credits always match the player
+function creditSongs() {
+  const dd = document.getElementById('songs');
+  if (!dd) return;
+  if (!songs.length) { dd.textContent = 'No songs.'; return; }
+  const list = document.createElement('ul');
+  for (const s of songs) { const li = document.createElement('li'); li.textContent = s.name.replace(/^\d+[\s._-]+/, ''); list.appendChild(li); }
+  const note = document.createElement('span');
+  note.textContent = 'All songs © their artists and rights holders. Played here only as a non-commercial gift; this site is not connected with them.';
+  dd.replaceChildren(list, note);
+}
+
 export function createMusicPlayer() {
+  creditSongs();
   const el = document.createElement('div');
   el.id = 'music';
   el.innerHTML = `
