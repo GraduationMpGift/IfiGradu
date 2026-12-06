@@ -1,11 +1,15 @@
 // The memory window: a card with a title, a short text and polaroids spread out on it. A click on
 // a polaroid (or the arrows) lifts it up big, to look at closely; the arrows go to the next one.
+// A memory with more photos than fit on the card (CONFIG.memories.perPage) shows them a few at a
+// time: the card's arrows turn to the next few, and dots under them say which.
 // Photos and videos are found by name in the memory's folder: 1, 2, 3 ... with any picture or video
 // ending, so swapping a .jpg for an .mp4 needs no other change. Videos play silent, in a loop.
 import { CONFIG } from './config.js';
 
 const ENDINGS = ['mp4', 'webm', 'mov', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
-let root, card, inspect, current = null, index = 0;
+let root, card, inspect, current = null, index = 0, page = 0;
+const perPage = () => Math.max(1, CONFIG.memories.perPage ?? 3);
+const pages = () => Math.ceil(current.items.length / perPage());
 
 // The first file named n.<ending> in dir that the server really has (a missing file in the dev
 // server comes back as the page itself, so the type is checked too). The server is always asked
@@ -72,13 +76,36 @@ function close() {
   current = null;
 }
 
-// arrows: from the card they open the first polaroid; up close they go round
+// arrows: on the card they turn to the next few polaroids (or, when all fit, open the first one);
+// up close they go round all of them
 function step(d) {
   if (!current) return;
   const n = current.items.length;
   if (!n) return;                                            // a text-only memory has nothing to step through
-  if (inspect.hidden) showInspect(d > 0 ? 0 : n - 1);
-  else showInspect((index + d + n) % n);
+  if (!inspect.hidden) showInspect((index + d + n) % n);
+  else if (pages() > 1) showPage((page + d + pages()) % pages());
+  else showInspect(d > 0 ? 0 : n - 1);
+}
+
+// the polaroids of page p on the card, with a dot per page under them when there is more than one
+function showPage(p) {
+  page = p;
+  const { items, captions, row, dots } = current;
+  for (const v of row.querySelectorAll('video')) v.pause();
+  row.replaceChildren();
+  const first = p * perPage();
+  items.slice(first, first + perPage()).forEach((item, k) => {
+    const i = first + k;
+    const fig = el('figure', 'polaroid', row);
+    fig.style.setProperty('--tilt', `${[-7, 2.5, 8, -4, 5][i % 5]}deg`);
+    fig.style.setProperty('--delay', `${0.08 + k * 0.12}s`);
+    el('div', 'photo', fig).appendChild(media(item));
+    el('figcaption', '', fig, captions[i] ?? '');
+    fig.addEventListener('click', () => showInspect(i));
+  });
+  dots.replaceChildren();
+  dots.hidden = pages() < 2;
+  for (let k = 0; k < pages(); k++) el('span', k === p ? 'on' : '', dots);
 }
 
 function arrows(parent) {
@@ -92,7 +119,12 @@ function arrows(parent) {
 function showInspect(i) {
   for (const v of inspect.querySelectorAll('video')) v.pause();
   inspect.replaceChildren();
-  if (i < 0) { inspect.hidden = true; return; }
+  if (i < 0) {
+    inspect.hidden = true;
+    const p = Math.floor(index / perPage());                 // back on the card at the page of the last photo seen
+    if (p !== page) showPage(p);
+    return;
+  }
   index = i;
   const { items, captions } = current;
   const big = el('figure', 'polaroid big', inspect);
@@ -127,15 +159,9 @@ export async function openMemory(dir, photo = 0) {
   if (info.title) el('h2', 'title', card, info.title);
   if (info.text) el('p', 'text', card, info.text);
   if (!items.length) { shut.focus(); return; }
-  const row = el('div', 'polaroids', card);
-  items.forEach((item, i) => {
-    const p = el('figure', 'polaroid', row);
-    p.style.setProperty('--tilt', `${[-7, 2.5, 8, -4, 5][i % 5]}deg`);
-    p.style.setProperty('--delay', `${0.08 + i * 0.12}s`);
-    el('div', 'photo', p).appendChild(media(item));
-    el('figcaption', '', p, current.captions[i] ?? '');
-    p.addEventListener('click', () => showInspect(i));
-  });
+  current.row = el('div', 'polaroids', card);
+  current.dots = el('div', 'dots', card);
+  showPage(0);
   arrows(card);
   shut.focus();
   if (photo > 0) showInspect(Math.min(photo, items.length) - 1);

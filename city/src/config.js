@@ -217,6 +217,7 @@ export const CONFIG = {
   // the memory spots (memories.js, viewer.js); the spots themselves are in public/memories/spots.json
   memories: {
     polaroids: 3,           // photos or videos per memory (a memory.json can say "count" to change it)
+    perPage: 3,             // polaroids on the card at once; with more, the card's arrows turn to the next ones
     scale: [0.7, 1.3],      // size of the floating "!", from the farthest zoom to the closest
     lift: 8,                // metres it floats over its spot (its shadow stays on the ground), so the place shows
     colours: { outline: '#3a2614', yellow: '#ffd23f', shade: '#e0a020', shine: '#fff7c2' }

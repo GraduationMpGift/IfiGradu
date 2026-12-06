@@ -117,6 +117,11 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 #memory .photo img, #memory .photo video { width: 100%; height: 100%; object-fit: cover; display: block; }
 #memory .photo .missing { display: flex; height: 100%; align-items: center; justify-content: center; font: 40px var(--hand); color: #b9b0a0; }
 #memory figcaption { min-height: 32px; padding: 6px 2px 8px; font: 14px/1.2 var(--hand); color: var(--ink-warm); }
+/* which few polaroids are showing, when a memory has more than fit on the card */
+#memory .dots { display: flex; justify-content: center; gap: 8px; padding: 6px 0 0; }
+#memory .dots[hidden] { display: none; }
+#memory .dots span { width: 9px; height: 9px; border-radius: 50%; background: #d8ccb4; }
+#memory .dots span.on { background: var(--red); }
 #memory .arrow, #memory .close {
   min-width: 0; width: 42px; height: 42px; padding: 0; border: 0; border-radius: 50%;
   background: #f5c66b; color: var(--ink-warm); font: 700 26px/1 system-ui, sans-serif; box-shadow: 0 3px 0 #b8553a;
