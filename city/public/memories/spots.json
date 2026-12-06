@@ -1,4 +1,5 @@
 {
+  "graduation": { "folder": "09", "after": 5 },
   "spots": [
     { "folder": "01", "x": -628, "z": -697, "near": "the night club at the foot of Ερμού (E6)" },
     { "folder": "02", "x": -512, "z": -758, "near": "the café Σουλάτσο by the north lakeside park (E6)" },
@@ -12,6 +13,7 @@
     { "folder": "10", "x": -2364, "z": 1025, "near": "B10" },
     { "folder": "11", "x": -1697, "z": 1552, "near": "C11" },
     { "folder": "12", "x": 509, "z": -710, "near": "the wooded hill of the peninsula (H6)" },
-    { "folder": "13", "x": -769, "z": -593, "near": "E6" }
+    { "folder": "13", "x": -769, "z": -593, "near": "E6" },
+    { "folder": "14", "x": -2065, "z": 1148, "near": "B10, by the road next to the graduation" }
   ]
 }

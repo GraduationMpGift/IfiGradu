@@ -69,6 +69,7 @@ function close() {
 function step(d) {
   if (!current) return;
   const n = current.items.length;
+  if (!n) return;                                            // a text-only memory has nothing to step through
   if (inspect.hidden) showInspect(d > 0 ? 0 : n - 1);
   else showInspect((index + d + n) % n);
 }
@@ -112,11 +113,13 @@ export async function openMemory(dir, photo = 0) {
   if (root.hidden) return;                                   // closed while loading
   current = { items, captions: info.captions ?? [] };
   card.replaceChildren();
+  card.classList.toggle('note', !items.length);             // "count": 0 = only the text, in the middle
   const shut = el('button', 'close', card, '✕');
   shut.setAttribute('aria-label', 'close');
   shut.addEventListener('click', close);
-  el('h2', 'title', card, info.title ?? '');
+  if (info.title) el('h2', 'title', card, info.title);
   if (info.text) el('p', 'text', card, info.text);
+  if (!items.length) { shut.focus(); return; }
   const row = el('div', 'polaroids', card);
   items.forEach((item, i) => {
     const p = el('figure', 'polaroid', row);

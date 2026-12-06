@@ -3,6 +3,8 @@
 // public/memories/spots.json ({ folder, x, z }: x and z are the map coordinates the mouse shows);
 // each folder holds memory.json and the pictures. Spots already opened look a little softer.
 // The marks are drawn over the picture (not in it), so they stay crisp and the same size at any zoom.
+// spots.json can name one "graduation" memory that stays locked (a grey mark) until "after" other
+// memories have been opened; ?unlock=1 in the address opens it anyway, for testing.
 import * as THREE from 'three';
 import { CONFIG } from './config.js';
 import { openMemory } from './viewer.js';
@@ -41,16 +43,41 @@ function bangPicture() {
 function loadSeen() { try { return new Set(JSON.parse(localStorage.getItem('kastoria.seen') ?? '[]')); } catch { return new Set(); } }
 function saveSeen(seen) { try { localStorage.setItem('kastoria.seen', JSON.stringify([...seen])); } catch { /* private window: fine */ } }
 
+function el(tag, cls, parent) { const e = document.createElement(tag); if (cls) e.className = cls; parent?.appendChild(e); return e; }
+
 export function createMemorySpots() {
   const layer = document.createElement('div');
   layer.id = 'spots';
   document.body.insertBefore(layer, document.getElementById('ui'));
   const picture = bangPicture(), seen = loadSeen(), v = new THREE.Vector3(), up = new THREE.Vector3();
-  let spots = [], heightAt = () => 0;
+  let spots = [], heightAt = () => 0, grad = null;
+  const toast = el('div', '', document.body);
+  toast.id = 'toast'; toast.hidden = true;
+  let toastTimer = 0;
+  const say = (text) => {
+    toast.textContent = text; toast.hidden = false;
+    toast.classList.remove('show'); void toast.offsetWidth; toast.classList.add('show');   // restart the pop
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 3800);
+  };
+  // how many other memories still have to be found before the graduation opens (0: open)
+  const unlockAll = new URLSearchParams(location.search).get('unlock') === '1';
+  const missing = () => {
+    if (!grad || unlockAll) return 0;
+    const found = spots.filter((s) => s.folder !== grad.folder && seen.has(s.folder)).length;
+    return Math.max(0, grad.after - found);
+  };
+  const showLock = () => spots.find((s) => s.folder === grad?.folder)?.el.classList.toggle('locked', missing() > 0);
   const open = (folder, photo = 0) => {
+    const left = missing();
+    if (folder === grad?.folder && left > 0) {
+      say(left === 1 ? '🔒 Βρες πρώτα ακόμα 1 ανάμνηση' : `🔒 Βρες πρώτα ακόμα ${left} αναμνήσεις`);
+      return;
+    }
     openMemory(`${BASE}${folder}/`, photo);
     seen.add(folder); saveSeen(seen);
     spots.find((s) => s.folder === folder)?.el.classList.add('seen');
+    if (left > 0 && missing() === 0) say('🎓 Η αποφοίτηση ξεκλείδωσε!');
+    showLock();
   };
 
   fetch(BASE + 'spots.json').then((r) => r.json()).then((list) => {
@@ -65,6 +92,8 @@ export function createMemorySpots() {
       layer.appendChild(el);
       return { ...s, el };
     });
+    grad = list.graduation?.folder ? { folder: String(list.graduation.folder), after: +list.graduation.after || 0 } : null;
+    showLock();
   }).catch((e) => console.warn('No memory spots:', e.message));
 
   return {

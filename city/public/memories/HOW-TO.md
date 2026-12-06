@@ -38,8 +38,13 @@ up close the whole picture is shown.
 - `text` can have line breaks: write `\n` where a new line should start.
 - `captions` are optional; leave one empty (`""`) for no caption.
 - To show more or fewer than three polaroids, add `"count": 4` (and put in `4.jpg`).
+- For a memory with only text (no photos), write `"count": 0`: the text then stands alone in the middle of the card. Leave out `"title"` for no title.
 
 ## Where the spots are
+
+The graduation is set at the top of `spots.json`: `"graduation": { "folder": "09", "after": 5 }`. Its mark stays grey
+and locked until `after` other memories have been opened (a message says how many are left). Change the
+number to make it easier or harder. Add `?unlock=1` to the address to open it anyway while testing.
 
 `spots.json` lists each folder with its place on the map: `x` and `z` are the numbers shown next
 to the mouse in the game. `near` is only a note for you. To move a spot, change its `x` and `z`; to add

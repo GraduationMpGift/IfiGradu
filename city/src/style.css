@@ -68,6 +68,18 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 }
 #spots .spot:hover img, #spots .spot:focus-visible img { scale: 1.18; }
 #spots .spot.seen img { filter: saturate(0.5) brightness(0.92) drop-shadow(0 0 calc(3px * var(--size)) rgba(255, 214, 64, 0.35)); }
+/* the graduation before enough memories are found: a grey mark that does not bob */
+#spots .spot.locked img { filter: grayscale(1) brightness(0.75) drop-shadow(0 0 calc(3px * var(--size)) rgba(0, 0, 0, 0.5)); animation: none; }
+#spots .spot.locked .shadow { animation: none; }
+/* a short message at the bottom (the graduation lock) */
+#toast {
+  position: fixed; z-index: 20; left: 50%; bottom: max(72px, calc(env(safe-area-inset-bottom) + 72px)); transform: translateX(-50%);
+  max-width: calc(100% - 32px); padding: 10px 16px; text-align: center; pointer-events: none;
+  background: var(--panel); border: 2px solid var(--on); color: var(--ink); box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.45);
+}
+#toast[hidden] { display: none; }
+#toast.show { animation: toast 3.8s ease-out forwards; }
+@keyframes toast { 0% { opacity: 0; translate: 0 10px; } 6%, 85% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
 @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(calc(-10px * var(--size))); } }
 @keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(0.7); opacity: 0.6; } }
 
@@ -89,6 +101,9 @@ body[data-mood="night"] .day, body[data-mood="day"] .night { display: none; }
 }
 #memory .title { margin: 6px 0 6px; font: 700 24px/1.2 var(--hand); color: var(--red); }
 #memory .text { margin: 0 auto 10px; max-width: 540px; font: 17px/1.45 var(--hand); white-space: pre-line; }
+/* a memory with only text ("count": 0): the words alone in the middle of the card, a little bigger */
+#memory .card.note { width: min(560px, 100%); min-height: 240px; display: flex; flex-direction: column; justify-content: center; padding: 40px 48px; }
+#memory .card.note .text { margin: 0 auto; font-size: 22px; line-height: 1.5; }
 #memory .loading { font: 28px var(--hand); margin: 30px; }
 #memory .polaroids { display: flex; justify-content: center; padding: 12px 0 6px; }
 #memory .polaroid {
