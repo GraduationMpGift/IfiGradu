@@ -189,6 +189,13 @@ shore ruined. Reference: aerial and street photos of Μεγ. Αλεξάνδρο�
 |---|---|---|
 | The fountain of the photo, in the park at x -729, z -501. | **`src/fountain.js`**, in `PLACES`: a **paved circle** (light stones, joints, a **red band**), level on the highest ground under it with a stone base on the low side; a **basin** of stone blocks (10 m across), 0.7 m high, with a **blue rim**; **light turquoise water** with ripples drifting; a **tall jet** in the middle with **spray** thrown up and falling back, and **six small jets** round it (jets and spray kept out of the outline pass, so they stay white); at night the **water glows** and lights the paving. A **short paved path** joins the circle to the nearest footpath (18 m away), and the park's trees keep off both. Settings in `CONFIG.fountain`. | As in the photo. |
 
+
+## The map's edge: a sea of clouds (2026-12-07)
+
+| Request | Decision | Why |
+|---|---|---|
+| The fog and the cut-off at the map's edge looked bad by night and day: a grey dotted veil over everything, then a hard diamond where the land ended. Wanted fixed in a creative way, good on PC and phones. | **The town floats in a sea of drifting pixel clouds** (`src/pixelPass.js`). Past the edge the land is covered by clouds that **roll in over it, the cloudy parts first**, in ragged banks that drift with the wind, and cover everything well before the surroundings end (1000 m out of 1500), so the end of the land is never seen. **Two cloud layers** drift at different speeds and slide past each other when the map is dragged (the low one slower, as if far below); the high clouds have **rims lit from the sun or moon**, shaded far sides, and **cast shadows** on the low layer. **At night** the clouds are moonlit grey (not blue, so they never look like the lake) and **stars twinkle** in the gaps; **by day** white clouds over a warm haze, and a few **birds** glide by, flapping. All flat colours with a few pixels of dithered edge at every zoom; no more dotted veil. Settings in `CONFIG.pixel.edgeFade` and `CONFIG.pixel.clouds`, colours in each mood's `fog`. | The old fade turned a share of pixels to the background in a Bayer pattern over 1.4 km and never finished (88 %), so the whole edge was a dotted veil and the end of the drawn land showed. Cheap enough for phones: a few noise lookups per picture pixel, about 150,000 pixels. |
+
 ## Still open
 
 - The memories: which places, with a photo and a short text for each. A name or an address is enough to find them on the map.

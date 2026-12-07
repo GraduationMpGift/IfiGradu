@@ -242,7 +242,7 @@ renderer.setAnimationLoop(() => {
   rig.update(dt);
   const zs = CONFIG.camera.zooms;
   spots.update(rig.camera, Math.log(rig.pixelsPerMetre / zs[0]) / Math.log(zs[zs.length - 1] / zs[0]));
-  if (pixel) pass.render(scene, rig.camera);
+  if (pixel) pass.render(scene, rig.camera, t);
   else { renderer.setRenderTarget(null); renderer.render(scene, rig.camera); }
 });
 

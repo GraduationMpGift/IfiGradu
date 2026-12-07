@@ -4,7 +4,8 @@ Kastoria rebuilt from OpenStreetMap as a night-time pixel-art diorama: grid squa
 `../reference/osm/kastoria_city_map.svg`, 4.5 × 3 km. The town and the old town, the whole peninsula
 with its wooded hill and the monastery, Καλλιθέα, ΛΥΒ, Νταηλάκη, the lakeside road and the university.
 About 3,000 buildings, 850 streets, 15,000 trees and bushes. Past the map's edge the lake, woods and
-fields carry on and fade into the night.
+fields carry on, then sink into a sea of drifting pixel clouds (moonlit, with stars in the gaps, at night;
+white, with a few birds, by day).
 
 The page opens on the whole town; you zoom in to discover it. Little yellow "!" marks float over the
 memory spots: a click opens a card with a short text and three polaroids (photos or silent looping
@@ -63,7 +64,7 @@ query again), and an `.osm`, Overpass `.json` or `.geojson` file dropped on the 
 | `src/places.js` | places put on the map by hand at a point (x, z from the mouse coordinates): the café as the ground floor of its block, with its terrace, people and waiter, and the strip of square in front (grass strip with plane trees and benches, flagstone walk with lamps and walkers, purple trees, a playhouse) |
 | `src/props.js` | instanced trees, streetlamps (glow and light pool), rooftop units, parked cars, pedestrians |
 | `src/camera.js` | isometric orthographic camera, pan, zoom steps, 90° turns, snapping to the pixel grid |
-| `src/pixelPass.js` | low-res render target, 1 px outlines from depth, Bayer dithering, palette snap, hard upscale |
+| `src/pixelPass.js` | low-res render target, 1 px outlines from depth, Bayer dithering, palette snap, hard upscale; past the map's edge the sea of clouds (two drifting layers with parallax, lit rims and shadows, stars, birds), settings in `CONFIG.pixel.edgeFade` and `clouds`, colours in each mood's `fog` |
 | `src/config.js` | every tunable number and colour, both palettes |
 | `src/fixes.js` | corrections where the data does not match the town (things to remove, floor counts), by OpenStreetMap id |
 | `src/random.js` | seeded randomness: the city is the same on every load |

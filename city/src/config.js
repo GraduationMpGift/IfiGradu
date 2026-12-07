@@ -9,9 +9,15 @@ export const CONFIG = {
     crease: 0.3,            // the same for a fold (wall meets roof or ground)
     dither: true,           // ordered (Bayer) dithering before the palette
     ditherAmount: 0.06,
-    // past the map's edge the picture fades into the background: it starts fading this many metres
-    // inside the edge, is fully faded this far outside, and never quite disappears (strength)
-    edgeFade: { inside: 120, outside: 1400, strength: 0.88 }
+    // past the map's edge the town sinks into a sea of drifting cloud (the mood's fog colours).
+    // The fog thickens from this many metres inside the edge (only the most ragged banks reach the
+    // edge itself) and covers everything this far outside (less than the surroundings, so the end
+    // of the land is never seen); wobble: how ragged the banks are (0 a straight line, 1 very ragged)
+    edgeFade: { inside: 350, outside: 1000, wobble: 0.7 },
+    // the clouds: metres across a cloud, metres per second they drift (east, south), and how much
+    // slower the low layer and the stars move than the map when it is dragged, and how much faster
+    // the high layer (so they read as far below and near)
+    clouds: { size: 520, wind: [7, 3], parallax: { low: 0.3, high: 0.15, stars: 0.65 } }
   },
   camera: {
     pitch: 35.264,          // true 2:1 isometric: atan(1 / sqrt 2)
@@ -106,10 +112,17 @@ export const CONFIG = {
         '#b8332c',                // and its red awning
         '#ff3fd0', '#3fe0ff', '#ff3b3b', '#a04aff'   // the club's neon
       ],
-      outline: '#05070f'
+      outline: '#05070f',
+      // the sea of cloud past the map's edge: the gaps between clouds, thin mist and cloud of the
+      // low layer, the high clouds, their moonlit rims, shadows and undersides; stars twinkle in
+      // the gaps (stars: how many, 0 none); birds glide over the clouds (birds: how many, 0 none)
+      fog: {
+        gap: '#070a17', mist: '#11141f', low: '#1b1f2e', high: '#2a3045', light: '#4d5675', shade: '#0b0d17',
+        star: '#bccbe2', starWarm: '#ffe4a1', stars: 1, bird: '#05070f', birds: 0
+      }
     },
     day: {
-      background: '#cfc6b3',    // a warm haze: the map fades into it past the edge
+      background: '#d3cab7',    // a warm haze (the fog colours draw clouds over it past the edge)
       ambient: ['#fff4e2', 1.3],
       sun: ['#fff0d6', 2.3], sunDir: [-0.5, 1, 0.35],
       exposure: 1.1,
@@ -126,7 +139,12 @@ export const CONFIG = {
         '#5d7488', '#f5c66b', '#3e5689',
         '#7dff6a', '#2fae4a', '#b8332c', '#5b2a3e'   // the café's green lights, its red awning, the purple-leaved trees
       ],
-      outline: '#2a221e'
+      outline: '#2a221e',
+      // a warm haze with white clouds lit from the sun's side, and a few birds; no stars by day
+      fog: {
+        gap: '#d3cab7', mist: '#ddd5c4', low: '#e7e0d2', high: '#f3eee4', light: '#fffcf5', shade: '#c4bba7',
+        star: '#ffffff', starWarm: '#ffffff', stars: 0, bird: '#55504b', birds: 1
+      }
     }
   },
 
